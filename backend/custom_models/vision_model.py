@@ -81,7 +81,13 @@ def _analyze_video(path: Path, pen_id: str) -> dict:
     pred = _behaviour.predict_behaviour(feats)
     df = df.reset_index(drop=True)
     df["behaviour"] = pred["label"].to_numpy()  # per-row predicted class, same row order as df/feats
-    budget = pred[_behaviour.REPORTING_ORDER].mean().to_dict()
+    # Pen budget per farm-monitoring's scripts/activity_budget.py: each tracked pig's own
+    # hard-label time-share first (crosstab, normalized to sum to 1), THEN the simple average
+    # of those per-pig share vectors -- every pig weighted equally regardless of how many
+    # frames it was tracked for. NOT a pooled mean of per-row probabilities across all frames.
+    per_track_budget = pd.crosstab(df["track_id"], df["behaviour"]).reindex(columns=_behaviour.REPORTING_ORDER, fill_value=0)
+    per_track_budget = per_track_budget.div(per_track_budget.sum(1), axis=0)
+    budget = per_track_budget.mean().to_dict()
     pigs_seen = float(df.groupby("frame")["track_id"].nunique().mean())
     track_speed = df.join(feats["speed_px_s"])
     motion_px_s = float(track_speed["speed_px_s"].dropna().mean()) if track_speed["speed_px_s"].notna().any() else 0.0
