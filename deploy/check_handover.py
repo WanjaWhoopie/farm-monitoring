@@ -8,11 +8,13 @@
    documented input shape, and the output is two logits per clip (softmax is applied outside).
 3. Binary event record. Encode and decode round trip, including rule flags and severity.
 4. rules.json agrees with the operating points table it was generated from.
+5. Behaviour model ONNX. One clip's boxes go through the feature recipe in behaviour/config.json
+   and the ONNX output is compared with the scikit-learn copy, class order included.
 
-Usage: python deploy/check_handover.py        (from the repository root, about 20 s)
-Needs: onnxruntime, numpy, opencv-python, pandas, and librosa for check 2. The clip video for
-check 1 (data/raw/edinburgh/annotated/2019_12_02/000005/color.mp4) and ultralytics are optional:
-without them that check is partly skipped and says so.
+Usage: python deploy/check_handover.py        (from the repository root, about 30 s)
+Needs: onnxruntime, numpy, opencv-python, pandas, joblib, librosa for check 2, and the label CSV
+for checks 1 and 5. The clip video for check 1 (data/raw/edinburgh/annotated/2019_12_02/000005/
+color.mp4) and ultralytics are optional: without them that check is partly skipped and says so.
 """
 from __future__ import annotations
 
@@ -197,8 +199,33 @@ def check_rules() -> None:
     record("rules.json matches the operating points table", not bad, f"{len(rules['rules'])} rules checked against {src}" + (f", mismatches: {bad}" if bad else ""))
 
 
+# ----------------------------------------------------------------------------- 5. behaviour model
+def check_behaviour() -> None:
+    """The behaviour ONNX on one clip's boxes, fed the way config.json says, against the joblib copy."""
+    import joblib
+    import onnxruntime as ort
+    from activity_budget import build_features, load_labels
+    cfg = json.loads((DEPLOY / "behaviour" / "config.json").read_text())
+    names = [f["name"] for f in cfg["features"]]
+    lab = load_labels()
+    g = lab[(lab["clip_id"] == CLIP) & (lab["annotation_index"] % 3 == 0)].reset_index(drop=True)
+    X = build_features(g)[names].to_numpy(np.float32)
+    sess = ort.InferenceSession(str(DEPLOY / "behaviour" / cfg["files"]["onnx"]), providers=["CPUExecutionProvider"])
+    out_names = [o.name for o in sess.get_outputs()]
+    label, prob = sess.run(None, {"features": X})
+    model = joblib.load(DEPLOY / "behaviour" / cfg["files"]["joblib"])
+    agree = float((np.asarray(label).astype(str) == model.predict(X)).mean())
+    classes_ok = [str(c) for c in model.classes_] == cfg["output_classes"] and prob.shape[1] == len(cfg["output_classes"])
+    order_ok = sorted(cfg["output_classes"]) == cfg["output_classes"] and set(cfg["reporting_order"]) == set(cfg["output_classes"])
+    argmax_ok = bool((np.asarray(cfg["output_classes"])[prob.argmax(1)] == np.asarray(label).astype(str)).all())
+    nan_share = float(np.isnan(X).any(1).mean())
+    record("behaviour ONNX fed per config.json matches the scikit-learn copy", bool(agree > 0.999 and classes_ok and order_ok and argmax_ok),
+           f"{len(X)} rows of {CLIP} on the 2 Hz grid ({nan_share:.0%} with NaN speed), outputs {out_names}, label agreement {agree:.4f}, "
+           f"class order {cfg['output_classes']} (alphabetical, not the reporting order)")
+
+
 if __name__ == "__main__":
-    for fn in (check_detector, check_audio, check_binary, check_rules):
+    for fn in (check_detector, check_audio, check_binary, check_rules, check_behaviour):
         try:
             fn()
         except Exception as e:

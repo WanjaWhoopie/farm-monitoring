@@ -1,0 +1,127 @@
+{
+  "model": "HistGradientBoostingClassifier(max_depth=4, learning_rate=0.08, max_iter=150, random_state=42), sample_weight='balanced', no feature scaling",
+  "files": {
+    "onnx": "pig_behaviour_hgb.onnx",
+    "joblib": "pig_behaviour_hgb.joblib"
+  },
+  "versions": {
+    "python": "3.13.5",
+    "scikit-learn": "1.6.1",
+    "skl2onnx": "1.20.0",
+    "numpy": "2.1.3"
+  },
+  "onnx_io": {
+    "input": "features, float32 [N, 9], the nine features in the order below, NaN allowed (see nan_policy)",
+    "outputs": {
+      "label": "string [N], one of output_classes",
+      "probabilities": "float32 [N, 7], columns in output_classes order"
+    }
+  },
+  "output_classes": [
+    "drink",
+    "eat",
+    "investigating",
+    "lying",
+    "sleep",
+    "standing",
+    "walk"
+  ],
+  "output_classes_note": "scikit-learn sorts classes alphabetically, so this is NOT the reporting order sleep, investigating, eat, standing, lying, walk, drink used in the README tables and the event record. Map by name, not by position.",
+  "reporting_order": [
+    "sleep",
+    "investigating",
+    "eat",
+    "standing",
+    "lying",
+    "walk",
+    "drink"
+  ],
+  "features": [
+    {
+      "name": "cx",
+      "formula": "(x + width / 2) / 1280",
+      "units": "fraction of frame width"
+    },
+    {
+      "name": "cy",
+      "formula": "(y + height / 2) / 720",
+      "units": "fraction of frame height"
+    },
+    {
+      "name": "w",
+      "formula": "width / 1280",
+      "units": "fraction of frame width"
+    },
+    {
+      "name": "h",
+      "formula": "height / 720",
+      "units": "fraction of frame height"
+    },
+    {
+      "name": "log_area",
+      "formula": "ln(width * height)",
+      "units": "natural log of raw pixel area, NOT normalised"
+    },
+    {
+      "name": "aspect",
+      "formula": "width / height",
+      "units": "ratio of raw pixels"
+    },
+    {
+      "name": "speed_px_s",
+      "formula": "distance between the box centre 2 samples earlier and 2 samples later, divided by the elapsed seconds between them",
+      "units": "raw pixels per second"
+    },
+    {
+      "name": "nearest_pig_px",
+      "formula": "smallest centre-to-centre distance to any other box in the same frame",
+      "units": "raw pixels, inf if the pig is alone"
+    },
+    {
+      "name": "max_overlap_other",
+      "formula": "largest IoU with any other box in the same frame",
+      "units": "0 to 1, 0 if alone"
+    }
+  ],
+  "box_convention": "x, y = top-left corner, width, height, all in pixels of the 1280 x 720 frame; the same boxes the detector config produces after undoing the letterbox",
+  "sample_grid": "2 boxes per pig per second (every third captured frame at 6.04 fps). Features are computed on this grid, so the speed window of 2 samples each way is about one second each way. Feed the model the same rate.",
+  "speed_details": "per pig (track id), samples sorted by time; at the start and end of a track the window is clipped to the track, so the first and last samples use a shorter span; if either endpoint is a rejected row (training data only) or the elapsed time is 0, speed is NaN",
+  "nan_policy": "speed_px_s may be NaN and must be passed as NaN, not 0; the model learned a branch for missing speed. The other eight features are never NaN. nearest_pig_px is inf for a lone pig, which the model treats as a very large distance.",
+  "training_set": {
+    "rows": 18018,
+    "days": [
+      "2019_11_05",
+      "2019_11_11",
+      "2019_11_15",
+      "2019_11_22",
+      "2019_11_28",
+      "2019_12_02",
+      "2019_12_10"
+    ],
+    "clips": 12,
+    "rule": "rows on the 2 Hz grid whose gate tier is stored or gated (not rejected) and whose label is one of the seven classes; all seven recording days, mislabelled clip 2019_11_11/000016 included because the box model never sees pixels",
+    "rows_per_class": {
+      "sleep": 817,
+      "investigating": 7636,
+      "eat": 1989,
+      "standing": 2897,
+      "lying": 1028,
+      "walk": 3280,
+      "drink": 371
+    }
+  },
+  "accuracy": {
+    "training_accuracy": 0.794,
+    "expected_on_a_new_day": "macro-F1 about 0.31 to 0.36 per frame (leave-one-day-out, stored rows, 2 Hz grid: 0.360 over seven days, 0.314 under the six-day protocol), pen-level activity budget within about 9 percentage points; see README 'v2: nine numbers from the box track' and 'Fewer boxes per second'",
+    "note": "the training accuracy is not a performance figure; the model will do worse on a new day and far worse on a new pen or camera"
+  },
+  "feeding_detector_tracks": "build a table with one row per (track id, frame) from the detector's boxes, columns clip_id, pig_id = str(track id), annotation_index = frame, x, y, width, height, elapsed_seconds = frame / 6.04 (or the camera's timestamps), tier = 'stored'; keep frames where frame % 3 == 0; then activity_budget.build_features(table) gives the nine columns in order. scripts/detector_eval.py does exactly this.",
+  "activity_budget": "share of predicted labels per pen over a window, e.g. 5 minutes, reindexed to reporting_order; see scripts/event_summary.py",
+  "exported_at": "2026-12-03T11:10:20",
+  "seed": 42,
+  "onnx_check": {
+    "label_agreement_with_sklearn": 1.0,
+    "max_probability_difference": 3.7469522273791966e-07,
+    "rows_checked": 18018
+  }
+}

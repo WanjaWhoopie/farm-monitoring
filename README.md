@@ -30,7 +30,7 @@ the files are. If you only read one part, read the next section.
 | Event summary and bytes per day | The record a pen monitor sends, and what it costs to send. | 24 bytes per record, 6.9 kB per day, 50 SMS | `scripts/event_summary.py`, `reports/deployability_2026-11-19/` |
 | Reproducibility | The v2 notebook re-run on a fresh machine. | every table identical | `reports/v2_molab_2026-11-18_rerun/` |
 | Fusion rules and threshold sweep | Six hand-written rules on the event record, injected anomalies on simulated days, the alert threshold swept under two audio accuracies. | combined rule catches every sick pen at 0.4 false alarms a day, count rule within 5 minutes, none fire on the real windows | `scripts/fusion_rules.py`, `reports/fusion_rules_2026-11-28/` |
-| Handover package | The detector as ONNX, the event record spec and the rules file, for Edge Impulse profiling and the web dashboard. | ONNX detector 10.6 MB, mAP50 0.994, 37 ms per frame on a laptop CPU | `deploy/` |
+| Handover package | The detector and the behaviour model as ONNX, the event record spec and the rules file, for Edge Impulse profiling and the web dashboard, with a check script. | ONNX detector 10.6 MB, mAP50 0.994, 37 ms per frame on a laptop CPU, behaviour model 1.1 MB, 5 of 5 checks pass | `deploy/` |
 | Audio branch | Call valence models on Soundwel, scored under three splits, three seeds. Final model EfficientNet-B0, exported to ONNX and tested at 8 bits. | macro-F1 0.74 by session, 0.53 on a new team, 8.5 ms per call on one CPU thread, 8-bit loses 0.15 | `Experiments/pigwatch-audio.ipynb`, `audio_models/final_model/`, `audio_results/` |
 
 The one-line story so far. On video, nine numbers from the box track beat an image network, the
@@ -69,6 +69,7 @@ Data is not in the repo. The scripts expect:
 | `python scripts/detector_eval.py --tracks reports/detector_<date>` | no | 1 min | detection, tracking and behaviour scores on predicted boxes |
 | `python scripts/fps_ablation_tracks.py --tracks reports/detector_<date>` | no | 5 min | the frame-rate ablation on predicted boxes |
 | `python scripts/event_summary.py` | no | seconds | example record, bytes-per-day table and figure |
+| `python scripts/export_behaviour_model.py` | no | 1 min | the behaviour model as ONNX and joblib with its config, `deploy/behaviour/` |
 | `python scripts/fusion_rules.py` | no | 3 min | the six rules, sweep tables, operating points, figure, `reports/fusion_rules_<date>/` |
 
 The v2 notebook runs on molab or any marimo server with a GPU. Open
@@ -173,6 +174,7 @@ scripts/
   fps_ablation_tracks.py              the frame-rate ablation on the predicted track
   event_summary.py                    the per-window event record and bytes per day
   fusion_rules.py                     the six fusion rules, injected anomalies and the threshold sweep
+  export_behaviour_model.py           trains the box model on all days and exports it to deploy/behaviour/
 Experiments/
   notebook_v1_kadima.ipynb            v1 (Kaggle): image network on a cut-out of each pig, one fixed test day
   notebook_v2_improved.ipynb          v2 (Jupyter draft)
@@ -199,7 +201,8 @@ deploy/                               the handover package (see Handover below)
   detector/pig_yolo11n_640.onnx       the six-day detector as ONNX, with config.json beside it
   event_record.md                     the event record, field by field, JSON and 24-byte binary
   rules.json                          the six rules, their thresholds and the severity levels
-  check_handover.py                   four checks that the package works without the training code
+  check_handover.py                   five checks that the package works without the training code
+  behaviour/pig_behaviour_hgb.onnx    the box-geometry behaviour model trained on all days, with config.json and a joblib copy
 audio_models/
   final_model/                        the final audio model (Paul): EfficientNet-B0 weights, ONNX export, preprocessing config
   MobileNetV2.pth                     the PANNs MobileNetV2 weights used for the comparison
@@ -595,6 +598,14 @@ For the Edge Impulse profile (model size, memory and expected latency on a targe
   preprocessing in the `config.json` next to it. Input 1 x 1 x 64 x 101 named `mel`, output two
   logits named `logits`. Apply softmax, index 1 is negative valence. Profile the 32-bit file only. Our own INT8 test lost 0.15 of macro-F1 (see Audio
   branch).
+- Behaviour model. `deploy/behaviour/pig_behaviour_hgb.onnx`, 1.1 MB, the gradient-boosted
+  trees that turn nine box numbers into one of the seven behaviours, trained once on every kept
+  row of all seven days on the 2 Hz grid (18,018 rows) and exported with skl2onnx. The
+  `config.json` beside it gives the nine features in order with their formulas, the class order
+  of the output (alphabetical, not the reporting order, so map by name), the NaN rule for speed,
+  and how to build its input table from the detector's tracks. A joblib copy and the
+  scikit-learn version are there for anyone who prefers Python. It is small enough that
+  profiling it is optional.
 - What to write down from each profile. Target, RAM, flash, estimated ms per inference, and
   whether INT8 was offered. Those numbers replace the laptop timings in this README and go in the
   paper's deployability table.
@@ -607,15 +618,19 @@ For the web dashboard.
 - The rules the device applies and their thresholds are in `deploy/rules.json`. The dashboard
   does not run the rules. It shows the flags and the severity the device sends, and the file says
   what each flag means.
+- The activity budget the record carries comes from the behaviour model above applied to the
+  detector's tracks, as `scripts/detector_eval.py` does. `deploy/behaviour/config.json` says
+  how to compute its nine inputs the same way.
 - `pip install pandas` is enough to read the examples.
 
 Before building on the package, run `python deploy/check_handover.py` from the repository root.
 It decodes one real frame through the detector ONNX using only the steps in `config.json` and
 compares the boxes with the human labels and with the ultralytics decoder, loads the audio ONNX
 and checks the preprocessing recipe gives the documented shape, round-trips the 24-byte record
-with flags and severity, and checks `rules.json` against the sweep's operating points. It
-should print 4 of 4 checks passed. Run on 28 November 2026: all four pass, the hand-decoded
-boxes match the ultralytics decoder exactly and all eight pigs in the test frame.
+with flags and severity, checks `rules.json` against the sweep's operating points, and runs one clip through the
+behaviour ONNX against its scikit-learn copy. It should print 5 of 5 checks passed. Run on 3
+December 2026: all five pass, the hand-decoded boxes match the ultralytics decoder exactly and
+all eight pigs in the test frame.
 
 Untested on hardware, to be listed as limitations in the paper. Detector INT8 accuracy and speed,
 latency and power on a single-board computer, solar uptime for the three kit sizes, and SMS
