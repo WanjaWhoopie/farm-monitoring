@@ -16,8 +16,8 @@ def test_modular_frontend_assets_are_served():
         assert response.status_code==200 and len(response.content)>100
 
 def test_no_fake_cartoons_or_generated_health_claim():
-    index=(FRONTEND/'index.html').read_text()
-    script=(FRONTEND/'public/static/js/monitoring.js').read_text()
+    index=(FRONTEND/'index.html').read_text(encoding='utf-8')
+    script=(FRONTEND/'public/static/js/monitoring.js').read_text(encoding='utf-8')
     assert 'demoCanvas' not in index
     assert 'drawPig(' not in script
     assert 'SIMULATED' in index

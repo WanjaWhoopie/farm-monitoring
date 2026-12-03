@@ -117,10 +117,63 @@
       wrapper.append(img,canvas);container.append(wrapper);
       img.onload=()=>drawBoxes(img,canvas,result?.detections || []);
     } else if(type==='video'){
-      const video=document.createElement('video');video.className='preview-media';video.controls=true;video.src=url;video.preload='metadata';container.append(video);
+      const wrapper=document.createElement('div');wrapper.className='image-wrap';
+      const video=document.createElement('video');video.className='preview-media';video.controls=true;video.src=url;video.preload='metadata';
+      const canvas=document.createElement('canvas');canvas.className='bbox-canvas';
+      wrapper.append(video,canvas);container.append(wrapper);
+      attachTrackOverlay(video,canvas,result?.detections);
     } else {
       const audio=document.createElement('audio');audio.controls=true;audio.src=url;container.append(audio);
     }
+  }
+  const TRACK_COLORS=['#4bf4a9','#ffb454','#5ab0ff','#ff6b8b','#c792ff','#f9e65c','#40e0d0','#ff8c42','#9be564','#ff5fd2'];
+  // Draws each tracked pig's box over the playing video, coloured by track id and labelled
+  // "#id behaviour". Detections carry t (seconds) and boxes in the 1280x720 space the models saw.
+  function attachTrackOverlay(video,canvas,detections){
+    const dets=(detections||[]).filter(d=>typeof d.t==='number'&&Array.isArray(d.box)&&typeof d.track_id==='number');
+    if(!video||!canvas||!dets.length)return;
+    canvas.width=1280;canvas.height=720;
+    const ctx=canvas.getContext('2d');
+    const byT=new Map();dets.forEach(d=>{if(!byT.has(d.t))byT.set(d.t,[]);byT.get(d.t).push(d);});
+    const times=[...byT.keys()].sort((a,b)=>a-b);
+    const draw=()=>{
+      ctx.clearRect(0,0,1280,720);
+      const cur=video.currentTime;let best=times[0];
+      for(const t of times){if(Math.abs(t-cur)<Math.abs(best-cur))best=t;}
+      if(Math.abs(best-cur)>0.75)return;
+      ctx.lineWidth=4;ctx.font='bold 24px sans-serif';
+      byT.get(best).forEach(d=>{
+        const [x1,y1,x2,y2]=d.box;const color=TRACK_COLORS[d.track_id%TRACK_COLORS.length];
+        ctx.strokeStyle=color;ctx.strokeRect(x1,y1,x2-x1,y2-y1);
+        const label=`#${d.track_id} ${d.behaviour||''}`;const w=ctx.measureText(label).width+12;
+        ctx.fillStyle=color;ctx.fillRect(x1,Math.max(0,y1-30),w,30);
+        ctx.fillStyle='#0b1f1b';ctx.fillText(label,x1+6,Math.max(22,y1-8));
+      });
+    };
+    let raf=0;const loop=()=>{draw();if(!video.paused&&!video.ended)raf=requestAnimationFrame(loop);};
+    video.addEventListener('play',()=>{cancelAnimationFrame(raf);loop();});
+    ['pause','seeked','timeupdate','loadeddata'].forEach(ev=>video.addEventListener(ev,draw));
+    draw();
+  }
+  const SEVERITY=['normal','watch','alert','urgent'];
+  const BUDGET_ORDER=['sleep','investigating','eat','standing','lying','walk','drink'];
+  function fusionPanel(m){
+    if(!m||typeof m.severity!=='number')return '';
+    const fired=(m.fired_rules||[]).map(escapeHtml).join(', ');
+    const base=m.baseline_status?Object.entries(m.baseline_status).map(([k,v])=>`${escapeHtml(k)} ${v?'&#10003;':'&#10007;'}`).join(' &middot; '):'';
+    const anyBaseline=m.baseline_status&&Object.values(m.baseline_status).some(Boolean);
+    if(m.baseline_status&&!anyBaseline)return `<div class="rule-strip"><strong>Fusion rules: not evaluated yet</strong><span>this pen has no history at this hour, so there is nothing to compare against</span><small>Click "Seed demo baseline for this pen" (or keep uploading for this pen) before expecting a rule to fire.</small></div>`;
+    return `<div class="rule-strip sev-${m.severity}"><strong>Fusion rules: ${SEVERITY[m.severity]||m.severity}</strong><span>${fired?`fired: ${fired}`:'no rule fired'}</span>${base?`<small>baseline established (&#10003;) or missing (&#10007;): ${base}</small>`:''}</div>`;
+  }
+  function budgetPanel(b){
+    if(!b||typeof b!=='object')return '';
+    const rows=BUDGET_ORDER.filter(k=>k in b).map(k=>`<div class="bar-row"><span>${escapeHtml(k)}</span><div class="bar"><i style="width:${Math.round(b[k]*100)}%"></i></div><b>${Math.round(b[k]*100)}%</b></div>`).join('');
+    return `<div class="detection-list"><h4>Pen activity budget</h4><small class="muted">Each tracked pig's share of time per behaviour, averaged across pigs.</small>${rows}</div>`;
+  }
+  function tracksPanel(tracks){
+    if(!Array.isArray(tracks)||!tracks.length)return '';
+    const rows=tracks.map(t=>`<tr><td><i class="dot" style="background:${TRACK_COLORS[t.track_id%TRACK_COLORS.length]}"></i>#${t.track_id}</td><td>${t.frames_tracked}</td><td>${t.first_seen_s}s &ndash; ${t.last_seen_s}s</td><td>${escapeHtml(t.dominant_behaviour)}</td></tr>`).join('');
+    return `<div class="detection-list"><h4>Tracked pigs (${tracks.length})</h4><small class="muted">A pig that is lost and re-found gets a new id, so ${tracks.length} tracks can mean fewer physical pigs.</small><table class="track-table"><thead><tr><th>Track</th><th>Frames</th><th>Followed</th><th>Mostly</th></tr></thead><tbody>${rows}</tbody></table></div>`;
   }
   function drawBoxes(img,canvas,detections){
     if(!img.naturalWidth||!img.naturalHeight||!Array.isArray(detections))return;
@@ -141,15 +194,18 @@
     const output=normalizeOutput(result);
     state.currentResult=output;
     $('#resultStatus').outerHTML=`<span class="status status-${output.status==='completed'?'ready':output.status==='error'?'error':'warning'}" id="resultStatus">${output.status==='completed'?'AI completed':output.status==='error'?'Inference error':'Awaiting model'}</span>`;
-    const metrics=Object.entries(output.metrics||{});
+    const metrics=Object.entries(output.metrics||{}).filter(([,v])=>['number','string'].includes(typeof v));
     const events=output.events||[];
     const detections=output.detections||[];
     $('#resultPanel').innerHTML=`<div class="result-title">${escapeHtml(output.summary||'Processing result')}</div>
     ${output.message?`<p class="result-text">${escapeHtml(output.message)}</p>`:''}
     ${output.status==='not_configured'?'<div class="hint-strip">No prediction was made. Visit <strong>Model connections</strong> for integration steps.</div>':''}
+    ${fusionPanel(output.metrics)}
     ${metrics.length?`<div class="metric-grid">${metrics.map(([k,v])=>`<div class="metric"><strong>${escapeHtml(v)}</strong><small>${escapeHtml(k.replaceAll('_',' '))}</small></div>`).join('')}</div>`:''}
+    ${budgetPanel(output.metrics?.budget)}
+    ${tracksPanel(output.metrics?.tracks)}
     ${detections.length?`<div class="detection-list"><h4>Detections (${detections.length})</h4>${detections.slice(0,40).map(d=>`<div class="detection-item"><span>${escapeHtml(d.label||'Object')}</span><b>${typeof d.confidence==='number'?Math.round(d.confidence*100)+'%':'—'}</b></div>`).join('')}</div>`:''}
-    ${events.length?`<div class="detection-list"><h4>Events (${events.length})</h4>${events.slice(0,30).map(e=>`<div class="detection-item"><span>${escapeHtml(e.label||e.type||'Event')}</span><b>${typeof e.confidence==='number'?Math.round(e.confidence*100)+'%':''}</b></div>`).join('')}</div>`:''}
+    ${events.length?`<div class="detection-list"><h4>Events (${events.length})</h4>${events.slice(0,30).map(e=>`<div class="detection-item"><span>${escapeHtml(e.label||e.type||'Event')}${e.rule?` &middot; ${escapeHtml(e.rule)} rule`:''}</span><b>${typeof e.confidence==='number'?Math.round(e.confidence*100)+'%':''}</b></div>`).join('')}</div>`:''}
     ${analysisId?`<a href="/api/media/${encodeURIComponent(analysisId)}" class="recording-open" target="_blank" rel="noopener">Open saved recording ↗</a>`:''}`;
     $('#resultPanel').classList.remove('hidden');
   }
@@ -179,6 +235,8 @@
       if(state.mediaType==='image'){
         const img=$('#preview img');const canvas=$('#preview canvas');
         if(img&&canvas){if(img.complete)drawBoxes(img,canvas,data.result.detections);else img.onload=()=>drawBoxes(img,canvas,data.result.detections);}
+      } else if(state.mediaType==='video'){
+        attachTrackOverlay($('#preview video'),$('#preview canvas'),data.result.detections);
       }
       toast(data.status==='completed'?'AI analysis finished and saved.':data.status==='error'?'Recording saved, but model inference failed.':'Recording saved. Connect an AI model to generate predictions.');
       loadOverview();

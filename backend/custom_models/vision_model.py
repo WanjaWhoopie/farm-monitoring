@@ -2,7 +2,8 @@
 
 Enable with: PIGSENSE_VISION_ADAPTER=custom_models.vision_model
 
-Image uploads only get a detection count (no speed/behaviour: one frame has no motion to measure).
+Image uploads get a detection count that feeds the count rule only (one frame has no motion,
+so no behaviour budget and no movement/rest/feeding evaluation).
 Video uploads get the full 7-behaviour activity budget and the movement/rest/count/feeding rules.
 See _fusion.py and _tracker.py for the real simplifications versus farm-monitoring's own pipeline.
 """
@@ -17,6 +18,7 @@ import pandas as pd
 from custom_models import _behaviour, _detector, _fusion, _tracker
 
 SAMPLE_HZ = 2.0
+MAX_DETECTIONS = 8000
 FRAME_W, FRAME_H = 1280, 720
 GUIDANCE_LABEL = {"movement": "low activity", "rest": "low activity", "feeding": "feeder failure",
                   "combined": "distress", "count": "missing pig, pig count anomaly"}
@@ -28,12 +30,13 @@ def _events_for(fired: dict, severity: int, zscores: dict) -> list[dict]:
     events = []
     for rule, did_fire in fired.items():
         if did_fire:
-            events.append({"label": GUIDANCE_LABEL.get(rule, rule), "confidence": 0.9,
-                           "rule": rule, "severity": severity, "zscores": zscores})
+            # No "confidence": a fired rule is a threshold decision, not a model probability.
+            events.append({"label": GUIDANCE_LABEL.get(rule, rule), "rule": rule,
+                           "severity": severity, "zscores": zscores})
     return events
 
 
-def _analyze_image(path: Path) -> dict:
+def _analyze_image(path: Path, pen_id: str) -> dict:
     img = cv2.imread(str(path))
     if img is None:
         return {"status": "error", "summary": "Could not read image file", "detections": [], "events": [], "metrics": {}}
@@ -41,8 +44,18 @@ def _analyze_image(path: Path) -> dict:
     boxes = _detector.detect(resized)
     detections = [{"label": "pig", "confidence": round(float(b[4]), 4),
                    "box": [round(float(v), 1) for v in b[:4]]} for b in boxes]
-    return {"status": "completed", "summary": f"{len(boxes)} pig(s) detected in image (single frame: no behaviour/motion)",
-            "detections": detections, "events": [], "metrics": {"pig_count": len(boxes)}}
+    # One frame has no motion, so only pigs_seen goes into the window: only the count rule
+    # can be evaluated from an image (the behaviour rules stay un-evaluated, not guessed).
+    _, result = _fusion.merge_and_evaluate(pen_id, {"pigs_seen": float(len(boxes))})
+    events = _events_for(result["fired"], result["severity"], result["zscores"])
+    base = "baseline established" if result["baseline_status"]["pigs_seen"] else "no pig-count baseline yet for this pen/hour"
+    return {"status": "completed",
+            "summary": f"{len(boxes)} pig(s) detected in image (single frame: count rule only). Severity {result['severity']}; {base}.",
+            "detections": detections, "events": events,
+            "metrics": {"pig_count": len(boxes), "severity": result["severity"],
+                       "fired_rules": [r for r, v in result["fired"].items() if v],
+                       "windows_of_history": result["windows_of_history"],
+                       "baseline_status": result["baseline_status"]}}
 
 
 def _sample_frames(path: Path, target_hz: float):
@@ -106,10 +119,13 @@ def _analyze_video(path: Path, pen_id: str) -> dict:
                        "dominant_behaviour": str(counts.idxmax()), "behaviour_votes": counts.to_dict()})
     tracks.sort(key=lambda t: -t["frames_tracked"])
 
+    # "t" (seconds into the video) and boxes in the 1280x720 space let the UI draw each track
+    # over the playing video. Cap is large enough for a full 5-minute clip at 2 samples/s.
     detections = [{"label": f"pig #{int(r.track_id)}: {r.behaviour}", "confidence": round(float(r.score), 4),
                    "track_id": int(r.track_id), "behaviour": r.behaviour, "frame": int(r.frame),
+                   "t": round(float(r.elapsed_seconds), 2),
                    "box": [round(float(r.x), 1), round(float(r.y), 1), round(float(r.x + r.width), 1), round(float(r.y + r.height), 1)]}
-                  for r in df.itertuples()][:200]
+                  for r in df.itertuples()][:MAX_DETECTIONS]
     events = _events_for(result["fired"], result["severity"], result["zscores"])
     thin_baseline = [f for f, enough in result["baseline_status"].items() if not enough]
     note = (f"baseline not yet established for: {', '.join(thin_baseline)} (need more history at this hour of day)"
@@ -128,7 +144,7 @@ def _analyze_video(path: Path, pen_id: str) -> dict:
 def predict(path: Path, media_type: str, pen_id: str = "unknown") -> dict:
     try:
         if media_type == "image":
-            return _analyze_image(path)
+            return _analyze_image(path, pen_id)
         return _analyze_video(path, pen_id)
     except Exception as exc:
         return {"status": "error", "summary": "Vision adapter failed",

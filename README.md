@@ -78,4 +78,6 @@ Local cameras are limited to private LAN addresses. Camera URLs (including embed
 
 Run `python -m pytest` from the project root (install `pytest`, `httpx`, `python-multipart` if absent). Tests cover API upload/history, example alert provenance, model contracts and local camera safeguards.
 
+To confirm the real models and fusion rules end to end (detection, tracking, behaviour, audio, fusion, alerts), follow [`docs/TESTING_GUIDE.md`](docs/TESTING_GUIDE.md) or run `python backend/scripts/smoke_test.py` against a running server.
+
 For implementation details, see [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) and [`docs/API_CONTRACT.md`](docs/API_CONTRACT.md).

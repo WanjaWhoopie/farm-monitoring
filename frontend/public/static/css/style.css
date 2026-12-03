@@ -80,3 +80,13 @@
 .demo-footage-stage::after { content:''; position:absolute; left:0; right:0; bottom:0; height:25%; pointer-events:none; background:linear-gradient(transparent,rgba(0,0,0,.48)); z-index:1; }
 .demo-media-credit { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:.5rem; font-size:.74rem; color:#63786f; margin:.55rem 0 .1rem; }
 .demo-media-credit a { color:#176549; text-decoration:underline; }
+
+/* Fusion rule status, pen budget bars and tracked-pigs table (result panel) */
+.rule-strip{margin-top:14px;padding:11px 13px;border-radius:9px;background:#eef7f1;border:1px solid #d7e9dd;display:flex;flex-wrap:wrap;gap:4px 12px;align-items:baseline;font-size:11px;color:#3d6455}
+.rule-strip strong{font-size:12px}.rule-strip small{flex-basis:100%;color:#7f978c;font-size:10px}
+.rule-strip.sev-1{background:#fff8e8;border-color:#f1deb0;color:#8a6a1f}.rule-strip.sev-2{background:#fff1e4;border-color:#f3cfa8;color:#9a5a17}.rule-strip.sev-3{background:#fdecea;border-color:#f0bdb8;color:#a3342c}
+.muted{display:block;color:#8ea299;font-size:10px;line-height:1.5;margin-bottom:6px}
+.bar-row{display:grid;grid-template-columns:88px 1fr 38px;align-items:center;gap:8px;padding:4px 0;font-size:11px;color:#4d7062}.bar-row b{text-align:right;color:#1f6255}
+.bar{height:8px;background:#eaf2ed;border-radius:6px;overflow:hidden}.bar i{display:block;height:100%;background:#3aa585;border-radius:6px}
+.track-table{width:100%;border-collapse:collapse;font-size:11px;margin-top:4px}.track-table th{text-align:left;font-size:9px;letter-spacing:.8px;color:#93a49a;padding:6px 4px;border-bottom:1px solid #e5ede8}.track-table td{padding:7px 4px;border-bottom:1px solid #f0f4f0;color:#4d7062}
+.dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:7px;vertical-align:middle}

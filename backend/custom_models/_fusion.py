@@ -71,12 +71,28 @@ def window_bucket(ts: float | None = None) -> int:
     return int(ts // (WINDOW_MINUTES * 60))
 
 
+VISION_KEYS = {"pigs_seen", "motion_px_s", "standing", *REST, *ACTIVE}
+AUDIO_KEYS = {"calls", "neg_valence"}
+
+
 def merge_window(pen_id: str, fields: dict[str, Any]) -> dict:
-    """Merge fields into the current 5-minute bucket for this pen; create it if new. Returns the window."""
+    """Merge fields into the current window for this pen; start a new window if needed.
+
+    A window is one observation per modality. A video and an audio clip uploaded in the same
+    5-minute bucket pair up into one window (that is how vision + audio get fused). A second
+    vision (or second audio) observation in the same bucket starts the NEXT window instead of
+    overwriting the first -- otherwise two back-to-back uploads would collapse into one window
+    and the rules' "2 of the last 3 windows" persistence could never be met from uploads.
+    On a device that emits one record per 5 minutes this is identical to bucket-based windows.
+    """
     bucket = window_bucket()
     history = load_history(pen_id)
-    if history and history[-1]["bucket"] == bucket:
-        history[-1].update({k: v for k, v in fields.items() if v is not None})
+    incoming = {k: v for k, v in fields.items() if v is not None}
+    last = history[-1] if history else None
+    repeat_modality = last is not None and any(keys & incoming.keys() and keys & last.keys()
+                                               for keys in (VISION_KEYS, AUDIO_KEYS))
+    if last is not None and last["bucket"] == bucket and not repeat_modality:
+        last.update(incoming)
     else:
         hour = time.localtime(bucket * WINDOW_MINUTES * 60).tm_hour
         history.append({"bucket": bucket, "hour": hour, **fields})
