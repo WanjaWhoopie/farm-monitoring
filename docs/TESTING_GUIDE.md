@@ -53,7 +53,8 @@ Pen `Test A`, file `pig_pen_8_pigs.jpg`.
 Expect: 8 green boxes drawn on the photo, **pig count 8**, each box at 79% or above.
 
 ### B. Tracking + behaviour (video), the main demo
-Pen `Test B`, file `pig_clip_25s.mp4`. Wait about 20 s.
+Pen `Test B`, file `pig_clip_25s.mp4`. Wait about 20 s. A **Frame rate of this recording** control appears on the Video tab;
+leave it on "Use the file's own frame rate" here, because this clip is stored with its true 6.04 fps.
 Expect, in the result panel:
 - The video plays with **coloured boxes over every pig**, each labelled `#<track id> <behaviour>`.
   Press play and the boxes follow the pigs; the colour of a track stays the same.
@@ -134,6 +135,30 @@ the existing Twilio/email alert code is not touched by any of this.
 Videos up to **500 MB** are accepted (the original cap was 100 MB). A real 5-minute clip (about 213 MB) works but takes
 a few minutes on CPU.
 
+### H. Two whole clips with opposite behaviour (contrast)
+Question: when the pigs really behave differently, does the pen budget move the right way? A 25-second excerpt is too
+short to show it; two whole 5-minute clips are not. Upload each with **Frame rate of this recording = Research dataset
+footage (6.04 fps)** (the dataset files claim 30 fps), or run it hands-off against a running server:
+
+```
+python backend\scripts\contrast_demo.py --base http://127.0.0.1:8001 ^
+    --clip <annotated>\2019_12_02\000005 --clip <annotated>\2019_12_02\000208
+```
+
+Each clip takes about 2 to 5 minutes on CPU. Measured result (share of pig-time, pooled over all pigs and frames):
+
+| Clip | Source | rest | active | eat |
+| --- | --- | --- | --- | --- |
+| 2019_12_02/000005 | human labels | 0.42 | 0.57 | 0.27 |
+| | model | 0.15 | 0.73 | 0.29 |
+| 2019_12_02/000208 | human labels | 0.01 | 0.95 | 0.39 |
+| | model | 0.04 | 0.82 | 0.41 |
+
+Change from the first clip to the second: rest model -0.12 vs human -0.41; active model +0.09 vs human +0.38; eat model +0.12
+vs human +0.12. **The direction is right on all three; the size is compressed (about a quarter to a third for rest and
+active, full size for eating).** Say it that way in the demo. A clearer pair would use 2019_11_11/000028 (mostly asleep)
+against 000208; it has not been downloaded.
+
 ## 3. Resetting
 
 - One pen: delete `backend\data\pen_windows\<pen name with spaces as _>.json`, or click **Seed demo baseline** again
@@ -147,10 +172,11 @@ a few minutes on CPU.
 | --- | --- |
 | `call` / `combined` cannot fire from an upload | One audio file is scored as one call; the rule needs 5 or more. No call segmenter exists in farm-monitoring yet. |
 | Resting pigs are often classified as `eat` / `investigating` | The 9-feature box model cannot separate lying, sleeping and standing well (macro-F1 about 0.32, documented in the main README). |
-| About 9 tracks for 8 pigs | The tracker is a simple greedy IoU matcher, not ByteTrack (`custom_models/_tracker.py`). |
+| Changes in behaviour show smaller than they are | Section H: the budget moves the right way between a restful and a busy clip, but by roughly a quarter to a third of the true change for rest/active. Read it as a direction, not a measurement. |
+| About 9 tracks for 8 pigs (more on busy clips: 69 tracks on a crowded 5-minute clip) | The tracker is a simple greedy IoU matcher, not ByteTrack (`custom_models/_tracker.py`). |
 | New pens have no baseline | Rules compare against the pen's own history (7 days on a real farm). The seed button supplies synthetic normal history for demos only. |
 | Windows are per observation | A window is one video/image plus at most one audio clip. On a device sending one record per 5 minutes this is identical to 5-minute windows. |
-| Video timing | Behaviour features need real time (a box every 0.5 s). The app trusts the file's frame rate unless `PIGSENSE_SOURCE_FPS` is set, so mislabelled footage must be configured. |
+| Video timing | Behaviour features need real time (a box every 0.5 s). The app trusts the file's frame rate unless one is chosen for the upload (Frame rate control) or `PIGSENSE_SOURCE_FPS` is set, so mislabelled footage must be configured. |
 | Sending is manual and latest-window only | The Send button sends the newest window's message. Auto-send and batching severity-1 windows into a daily summary are not built. The SMS carries the readable message; the 24-byte record is shown (hex/base64) but not yet sent over SMS. |
 | Detector threshold | The webapp uses 0.25 (the validated value). The Edge Impulse C++ export used 0.8; accuracy numbers elsewhere are at 0.25. |
 
@@ -162,7 +188,7 @@ a few minutes on CPU.
 | Result lacks tracks / new UI missing | The server or browser is running old code. Restart the server and hard-refresh (Ctrl+F5). |
 | `FileNotFoundError` for an `.onnx` file | Copy the model files per `backend/models/README.md`. |
 | Port 8000 already in use | Use another port and pass `--base http://127.0.0.1:<port>` to the smoke test. |
-| Speed / walk share look too high on dataset footage | The file's frame rate is wrong (the research clips claim 30 fps, truth is 6.04). Set `PIGSENSE_SOURCE_FPS=6.04` in `backend/.env` and restart. The result shows `source fps` and `fps source` so you can see which was used. A camera that writes its true frame rate needs nothing. |
+| Speed / walk share look too high on dataset footage | The file's frame rate is wrong (the raw research clips claim 30 fps, truth is 6.04). On the Video tab set **Frame rate of this recording** to "Research dataset footage (6.04 fps)", or set `PIGSENSE_SOURCE_FPS=6.04` in `backend/.env` to apply it to every upload. The result shows `source fps` and `fps source` ("set for this upload", "override" or "file"). A camera that writes its true frame rate needs nothing. |
 | Send says "not configured" | `PIGSENSE_SUMMARY_PROVIDER` is `httpsms` but a setting is missing or a number is not like `+250788123456`. The status line lists what is missing. |
 | Console shows `demoRAF is not defined` | Existing bug in the scripted demo page's unload handler. Harmless, unrelated to the models. |
 | A rule "should" have fired but did not | Check `baseline_status` in the result: a field with no baseline at this hour of day cannot be scored. |
@@ -176,3 +202,21 @@ a few minutes on CPU.
 5. **Rules**: seed, upload normal, upload the 2-pig image twice, show the urgent alert (E).
 6. **Summary and send**: show the Event summary card (message + 24-byte record), click Send (dry run, or a real SMS if httpSMS is set up) (F).
 7. Finish on the limits table: what is wired and tested versus what needs one more component.
+
+## 7. The app map: what is used, what is hidden
+
+| Page | What it is for | State |
+| --- | --- | --- |
+| **Overview** | Upload counts, recent activity, whether the vision and audio adapters are ready; shortcuts to AI Analysis and Farmer alerts | shown |
+| **AI Analysis** | The main page. Image / video / audio upload, **Frame rate** control (video), pen label, **Seed demo baseline**, and the results: tracking overlay, tracked pigs, pen budget, fusion-rule status, **Event summary and Send** | shown (core) |
+| **History** | Reopen any past result, including its overlay and summary | shown |
+| **Farmer alerts** | The alert inbox (where the urgent "fewer pigs" alert lands), message preview, email / Twilio connection status | shown |
+| **Model connections** | Status cards showing whether each adapter is ready, plus the "do not expose this publicly" note | shown (status only) |
+| **Live farm demo** | Scripted scenarios over documentary footage with simulated analytics and "demo" alerts; loads media from the internet. Not our pipeline | **hidden** |
+| **Live cameras & audio** | Browser webcam / microphone and IP-camera streams sampled into the same analyze path. Needs hardware and was never part of the tested flow | **hidden** |
+| Model connections: integration guide and sample JSON | A developer how-to that is out of date for this setup | **hidden** |
+| Overview shortcuts "animated demo" and "connect live devices" | Lead only to the hidden pages | **hidden** |
+
+Nothing was deleted. Every hidden item is in `frontend/index.html` behind a `hidden` class: delete that one word to bring it
+back (the nav items carry a `title` saying why they are hidden). Their scripts still load, so the browser console may show a
+`demoRAF is not defined` message and a missing demo-footage file; both are harmless.

@@ -47,3 +47,27 @@ def test_bad_override_is_rejected_not_ignored(tmp_path, monkeypatch, bad):
     monkeypatch.setenv("PIGSENSE_SOURCE_FPS", bad)
     with pytest.raises(ValueError, match="PIGSENSE_SOURCE_FPS"):
         vm._video_timing(make_video(tmp_path / "v.mp4", 30, 30))
+
+
+def test_frame_rate_chosen_for_the_upload_beats_the_env_setting_and_the_file(tmp_path, monkeypatch):
+    monkeypatch.setenv("PIGSENSE_SOURCE_FPS", "12")
+    path = make_video(tmp_path / "v.mp4", 30, 30)
+    fps, source, file_fps = vm._video_timing(path, requested=6.04)
+    assert fps == pytest.approx(6.04) and source == "set for this upload" and file_fps == pytest.approx(30)
+    assert vm._video_timing(path)[0] == pytest.approx(12)          # env setting when nothing is chosen
+    monkeypatch.delenv("PIGSENSE_SOURCE_FPS")
+    assert vm._video_timing(path)[1] == "file"
+
+
+def test_bad_frame_rate_for_the_upload_is_rejected(tmp_path):
+    with pytest.raises(ValueError, match="Frame rate"):
+        vm._video_timing(make_video(tmp_path / "v.mp4", 30, 30), requested=1000)
+
+
+def test_predict_passes_the_chosen_rate_to_the_video_analysis(monkeypatch, tmp_path):
+    seen = {}
+    monkeypatch.setattr(vm, "_analyze_video", lambda path, pen, fps=None: seen.update(fps=fps) or {"status": "completed"})
+    vm.predict(tmp_path / "x.mp4", "video", "Pen 1", options={"source_fps": 6.04})
+    assert seen["fps"] == 6.04
+    vm.predict(tmp_path / "x.mp4", "video", "Pen 1")
+    assert seen["fps"] is None

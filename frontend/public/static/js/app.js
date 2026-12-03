@@ -74,9 +74,11 @@
     $('#uploadTypes').textContent=({image:'JPG, PNG, WEBP',video:'MP4, MOV, WEBM',audio:'WAV, MP3, M4A, OGG, WEBM'})[type];
     $('#fileInput').accept=({image:'image/jpeg,image/png,image/webp',video:'video/mp4,video/quicktime,video/webm',audio:'audio/wav,audio/mpeg,audio/mp4,audio/ogg,audio/webm,.m4a'})[type];
     $('#recordArea').classList.toggle('hidden',type!=='audio');
+    $('#fpsField').classList.toggle('hidden',type!=='video');
     resetSelectedFile();
   }
   $$('.type-option').forEach(el=>el.addEventListener('click',()=>changeType(el.dataset.type)));
+  $('#sourceFps').addEventListener('change',()=>$('#sourceFpsCustom').classList.toggle('hidden',$('#sourceFps').value!=='custom'));
   function resetSelectedFile(){
     state.selectedFile=null;$('#fileInput').value='';$('#fileSelected').classList.add('hidden');
     $('#analyzeBtn').disabled=true;$('#analyzeBtnLabel').textContent='Select a file to continue';clearPreview();
@@ -256,6 +258,11 @@
     if(!state.selectedFile)return;
     const pen=$('#penId').value.trim();if(!pen){toast('Enter a pen or location label.');return;}
     const form=new FormData();form.append('file',state.selectedFile);form.append('media_type',state.mediaType);form.append('pen_id',pen);
+    if(state.mediaType==='video'){
+      const choice=$('#sourceFps').value;const fps=choice==='custom'?$('#sourceFpsCustom').value.trim():choice;
+      if(choice==='custom'&&!(Number(fps)>0&&Number(fps)<=240)){toast('Enter a frame rate between 0 and 240.');return;}
+      if(fps)form.append('source_fps',fps);
+    }
     $('#analyzeBtn').disabled=true;$('#analyzeBtnLabel').textContent='Processing recording...';
     $('#resultStatus').className='status status-warning';$('#resultStatus').textContent='Processing';
     try {

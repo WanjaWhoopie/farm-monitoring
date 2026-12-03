@@ -89,9 +89,19 @@ def media(analysis_id: uuid.UUID):
 
 
 @router.post("/api/analyze", status_code=201)
-async def analyze(background_tasks: BackgroundTasks, file: UploadFile = File(...), media_type: str = Form(...), pen_id: str = Form("Pen 01")):
+async def analyze(background_tasks: BackgroundTasks, file: UploadFile = File(...), media_type: str = Form(...), pen_id: str = Form("Pen 01"),
+                  source_fps: str = Form("")):
     if media_type not in SUPPORTED:
         raise HTTPException(400, "media_type must be image, video, or audio")
+    options = None
+    if source_fps.strip():  # frame rate of this recording in real time; only videos use it
+        try:
+            fps_value = float(source_fps)
+        except ValueError:
+            fps_value = 0.0
+        if not 0 < fps_value <= 240:
+            raise HTTPException(400, "Frame rate must be a number between 0 and 240")
+        options = {"source_fps": fps_value}
     pen_id = pen_id.strip()
     if not (1 <= len(pen_id) <= 80):
         raise HTTPException(400, "Pen name must be between 1 and 80 characters")
@@ -114,7 +124,7 @@ async def analyze(background_tasks: BackgroundTasks, file: UploadFile = File(...
             raise HTTPException(400, "Uploaded file is empty")
         # A bad or unavailable model does not make you lose the recording.
         try:
-            output = await run_in_threadpool(run_inference, target, media_type, pen_id)
+            output = await run_in_threadpool(run_inference, target, media_type, pen_id, options)
         except Exception as exc:
             output = normalize_result({"status": "error", "summary": "AI inference failed",
                                        "message": f"{type(exc).__name__}: {exc}"[:500]})

@@ -8,7 +8,7 @@ Video uploads get the full 7-behaviour activity budget and the movement/rest/cou
 See _fusion.py and _tracker.py for the real simplifications versus farm-monitoring's own pipeline.
 
 Timing: boxes are sampled about every 0.5 REAL seconds (what the behaviour model was trained on).
-The file's frame rate is trusted unless PIGSENSE_SOURCE_FPS is set (see _video_timing).
+The file's frame rate is trusted unless one is chosen for the upload or PIGSENSE_SOURCE_FPS is set (see _video_timing).
 """
 from __future__ import annotations
 
@@ -77,6 +77,12 @@ def _analyze_image(path: Path, pen_id: str) -> dict:
                        "baseline_status": result["baseline_status"]}}
 
 
+def _check_fps(value: float, where: str) -> float:
+    if not 0 < value <= 240:
+        raise ValueError(f"{where} must be between 0 and 240, got {value!r}")
+    return value
+
+
 def _source_fps_override() -> float | None:
     raw = os.environ.get("PIGSENSE_SOURCE_FPS", "").strip()
     if not raw:
@@ -85,23 +91,24 @@ def _source_fps_override() -> float | None:
         value = float(raw)
     except ValueError:
         raise ValueError(f"PIGSENSE_SOURCE_FPS must be a number, got {raw!r}") from None
-    if not 0 < value <= 240:
-        raise ValueError(f"PIGSENSE_SOURCE_FPS must be between 0 and 240, got {raw!r}")
-    return value
+    return _check_fps(value, "PIGSENSE_SOURCE_FPS")
 
 
-def _video_timing(path: Path) -> tuple[float, str, float]:
+def _video_timing(path: Path, requested: float | None = None) -> tuple[float, str, float]:
     """(fps used for real time, where it came from, fps the file reports).
 
     The behaviour model was trained on boxes 0.5 s apart in REAL time, and speed is pixels per
     real second. The Edinburgh dataset files claim 30 fps but were captured at about 6.04 fps, so
     trusting the file spaces samples 5x too far apart and inflates speed. A camera that writes its
-    true frame rate needs nothing; mislabelled footage needs PIGSENSE_SOURCE_FPS (6.04 for that
-    dataset).
+    true frame rate needs nothing; mislabelled footage needs a frame rate chosen for the upload (the
+    "Frame rate of this recording" control) or PIGSENSE_SOURCE_FPS for every upload (6.04 for that
+    dataset). Priority: this upload, then the environment setting, then the file.
     """
     cap = cv2.VideoCapture(str(path))
     file_fps = float(cap.get(cv2.CAP_PROP_FPS) or 0.0)
     cap.release()
+    if requested:
+        return _check_fps(float(requested), "Frame rate"), "set for this upload", file_fps
     override = _source_fps_override()
     if override:
         return override, "override (PIGSENSE_SOURCE_FPS)", file_fps
@@ -131,8 +138,8 @@ def _sample_frames(path: Path, target_hz: float, fps: float, file_fps: float):
     cap.release()
 
 
-def _analyze_video(path: Path, pen_id: str) -> dict:
-    fps, fps_source, file_fps = _video_timing(path)
+def _analyze_video(path: Path, pen_id: str, requested_fps: float | None = None) -> dict:
+    fps, fps_source, file_fps = _video_timing(path, requested_fps)
     sample_interval_s = max(1, round(fps / SAMPLE_HZ)) / fps
     tracker = _tracker.GreedyIouTracker()
     rows = []
@@ -198,11 +205,11 @@ def _analyze_video(path: Path, pen_id: str) -> dict:
                        "tracks": tracks}}
 
 
-def predict(path: Path, media_type: str, pen_id: str = "unknown") -> dict:
+def predict(path: Path, media_type: str, pen_id: str = "unknown", options: dict | None = None) -> dict:
     try:
         if media_type == "image":
             return _analyze_image(path, pen_id)
-        return _analyze_video(path, pen_id)
+        return _analyze_video(path, pen_id, (options or {}).get("source_fps"))
     except Exception as exc:
         return {"status": "error", "summary": "Vision adapter failed",
                 "message": f"{type(exc).__name__}: {exc}", "detections": [], "events": [], "metrics": {}}

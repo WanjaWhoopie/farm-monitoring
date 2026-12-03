@@ -21,7 +21,8 @@ app.mount('/static', StaticFiles(directory=STATIC), name='frontend-static')
 
 @app.get('/', include_in_schema=False)
 def home():
-    return FileResponse(INDEX)
+    # Always revalidate the page: a cached index.html paired with newer JavaScript breaks the UI.
+    return FileResponse(INDEX, headers={'Cache-Control': 'no-cache'})
 
 @app.get('/api/health')
 def health():

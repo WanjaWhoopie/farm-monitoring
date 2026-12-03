@@ -1,6 +1,7 @@
 """Model boundary. Teammate code belongs in backend/custom_models/."""
 from __future__ import annotations
 import os
+import inspect
 import importlib
 import importlib.util
 import json
@@ -71,18 +72,22 @@ def load_ultralytics_model(checkpoint: str):
 
 
 
-def run_inference(path: Path, media_type: str, pen_id: str = "unknown") -> dict[str, Any]:
+def run_inference(path: Path, media_type: str, pen_id: str = "unknown", options: dict | None = None) -> dict[str, Any]:
     family = "audio" if media_type == "audio" else "vision"
     module_name = adapter_for(family)
     if module_name:
         module = importlib.import_module(module_name)
         if not callable(getattr(module, "predict", None)):
             raise ValueError(f"{module_name} needs predict(path, media_type)")
-        try:
-            result = module.predict(path, media_type, pen_id)
-        except TypeError:
-            result = module.predict(path, media_type)  # adapter not yet updated for pen_id
-        return normalize_result(result)
+        # Pass only what the adapter declares, so older adapters (path, media_type) keep working
+        # without catching TypeError, which would also hide real errors raised inside predict().
+        accepted = inspect.signature(module.predict).parameters
+        extra = {}
+        if "pen_id" in accepted:
+            extra["pen_id"] = pen_id
+        if options and "options" in accepted:
+            extra["options"] = options
+        return normalize_result(module.predict(path, media_type, **extra))
     if media_type == "image" and model_state("vision")["status"] == "ready":
         model = load_ultralytics_model(str(resolve_model_path()))
         predictions = model.predict(source=str(path), conf=0.30, verbose=False)
