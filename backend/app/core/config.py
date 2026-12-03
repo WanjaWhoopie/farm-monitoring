@@ -11,7 +11,7 @@ DATA.mkdir(parents=True,exist_ok=True)
 UPLOADS = DATA / 'uploads'
 UPLOADS.mkdir(parents=True,exist_ok=True)
 DB_FILE = DATA / 'pigsense.db'
-MAX_BYTES = 100 * 1024 * 1024
+MAX_BYTES = 500 * 1024 * 1024
 SUPPORTED = {
   'image': {'.jpg','.jpeg','.png','.webp'},
   'video': {'.mp4','.mov','.webm'},

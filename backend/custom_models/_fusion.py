@@ -184,3 +184,34 @@ def evaluate(pen_id: str, window: dict) -> dict:
     return {"zscores": {k: v for k, v in z.items() if k.startswith("z_")}, "raw": raw, "fired": fired,
             "severity": severity, "baseline_status": baseline_status,
             "windows_of_history": len(history)}
+
+
+_NORMAL_WINDOW = {"pigs_seen": 8.0, "motion_px_s": 40.0, "sleep": 0.1, "investigating": 0.3, "eat": 0.25,
+                   "standing": 0.15, "lying": 0.1, "walk": 0.08, "drink": 0.02, "calls": 10, "neg_valence": 0.15}
+
+
+def seed_demo_baseline(pen_id: str, days_equivalent: int = 30) -> int:
+    """Write synthetic normal-day history so this pen has a baseline to z-score against.
+
+    This does NOT fabricate a rule firing. It only gives the real rules the week of normal
+    history they need by design (scripts/fusion_rules.py assumes 7 normal days before any rule
+    has a baseline). Whether a rule then fires depends entirely on what a real upload's real
+    model output looks like against this baseline -- same as it would on an actual farm after
+    its first real week. Seeded windows use negative bucket ids so they never collide with, or
+    get confused for, real wall-clock windows.
+    """
+    rng = np.random.default_rng(42)
+    history = []
+    for day in range(days_equivalent):
+        for hour in range(24):
+            if day % 3 != hour % 3:  # spread samples so every hour clears MIN_SAMPLES_PER_HOUR
+                continue
+            row = {k: v * rng.uniform(0.9, 1.1) if isinstance(v, float) else v for k, v in _NORMAL_WINDOW.items()}
+            total = sum(row[c] for c in REST + ACTIVE)
+            for c in REST + ACTIVE:
+                row[c] = row[c] / total * 0.98
+            row["standing"] = 0.02
+            history.append({"bucket": -(day * 288 + hour * 12) - 1, "hour": hour, **row,
+                            "_raw": {}, "_fired": {}, "_severity": 0})
+    save_history(pen_id, history)
+    return len(history)

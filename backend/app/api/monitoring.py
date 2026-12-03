@@ -75,7 +75,7 @@ def _alert_row(row):
 
 
 def register_alert(pen_id, origin, assessment, analysis_id=None, *, dedupe=True):
-    if assessment["level"] not in ("observe", "inspect"):
+    if assessment["level"] not in ("observe", "inspect", "urgent"):
         return None, False
     with _db_connection() as db:
         if dedupe:
@@ -104,6 +104,22 @@ def demo_step(item: DemoStep):
     alert, _ = register_alert(item.pen_id, "demo", assessment)
     return {"step": item.step, "scenario": scenario, "assessment": assessment,
             "alert": alert, "simulation": True, "model_used": False, "created_at": now()}
+
+
+class SeedBaseline(BaseModel):
+    pen_id: str = Field(min_length=1, max_length=80)
+
+
+@router.post("/demo/seed-baseline")
+def seed_baseline(item: SeedBaseline):
+    """Write synthetic normal history for one pen so real uploads have a baseline to z-score
+    against. See custom_models/_fusion.py's seed_demo_baseline docstring: this never fabricates
+    a rule firing, only the week of normal history the real rules need by design. No terminal
+    needed -- this is what the "Seed demo baseline" button on AI Analysis calls.
+    """
+    from custom_models import _fusion
+    n = _fusion.seed_demo_baseline(item.pen_id)
+    return {"pen_id": item.pen_id, "windows_seeded": n}
 
 
 @router.get("/alerts")

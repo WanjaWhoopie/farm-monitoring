@@ -108,7 +108,7 @@ async def analyze(background_tasks: BackgroundTasks, file: UploadFile = File(...
             while chunk := await file.read(1024 * 1024):
                 size += len(chunk)
                 if size > MAX_BYTES:
-                    raise HTTPException(413, "Maximum upload size is 100 MB")
+                    raise HTTPException(413, f"Maximum upload size is {MAX_BYTES // (1024 * 1024)} MB")
                 dest.write(chunk)
         if not size:
             raise HTTPException(400, "Uploaded file is empty")

@@ -86,7 +86,7 @@
     const ext=(file.name.split('.').pop() || '').toLowerCase();
     const exts=({image:['jpg','jpeg','png','webp'],video:['mp4','mov','webm'],audio:['wav','mp3','m4a','ogg','webm']})[state.mediaType];
     if(!exts.includes(ext)){toast(`Choose a supported ${state.mediaType} file.`);return false;}
-    if(file.size>100*1024*1024){toast('Maximum file size is 100 MB.');return false;}
+    if(file.size>500*1024*1024){toast('Maximum file size is 500 MB.');return false;}
     if(file.size===0){toast('The selected file is empty.');return false;}
     return true;
   }
@@ -154,6 +154,15 @@
     $('#resultPanel').classList.remove('hidden');
   }
   function normalizeOutput(r){return (r&&typeof r==='object')?r:{status:'error',summary:'Invalid model response',metrics:{},detections:[],events:[]};}
+  $('#seedBaselineBtn').addEventListener('click',async()=>{
+    const pen=$('#penId').value.trim();if(!pen){toast('Enter a pen or location label first.');return;}
+    const btn=$('#seedBaselineBtn');btn.disabled=true;const original=btn.textContent;btn.textContent='Seeding...';
+    try {
+      const data=await request('/api/demo/seed-baseline',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({pen_id:pen})});
+      toast(`Seeded ${data.windows_seeded} normal windows for "${pen}". Upload a real recording now to see the fusion rules evaluate against it.`);
+    } catch(err) {toast(`Could not seed baseline: ${err.message}`);}
+    finally {btn.disabled=false;btn.textContent=original;}
+  });
   $('#analyzeBtn').addEventListener('click',async()=>{
     if(!state.selectedFile)return;
     const pen=$('#penId').value.trim();if(!pen){toast('Enter a pen or location label.');return;}
