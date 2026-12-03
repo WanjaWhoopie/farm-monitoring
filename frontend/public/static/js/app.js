@@ -199,7 +199,7 @@
   function budgetPanel(b){
     if(!b||typeof b!=='object')return '';
     const rows=BUDGET_ORDER.filter(k=>k in b).map(k=>`<div class="bar-row"><span>${escapeHtml(k)}</span><div class="bar"><i style="width:${Math.round(b[k]*100)}%"></i></div><b>${Math.round(b[k]*100)}%</b></div>`).join('');
-    return `<div class="detection-list"><h4>Pen activity budget</h4><small class="muted">Each tracked pig's share of time per behaviour, averaged across pigs.</small>${rows}</div>`;
+    return `<div class="detection-list"><h4>Pen activity budget</h4><small class="muted">Share of pig-time in each behaviour: every detected pig in every sampled frame counts once.</small>${rows}</div>`;
   }
   function tracksPanel(tracks){
     if(!Array.isArray(tracks)||!tracks.length)return '';

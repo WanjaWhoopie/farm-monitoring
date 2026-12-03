@@ -32,6 +32,18 @@ GUIDANCE_LABEL = {"movement": "low activity", "rest": "low activity", "feeding":
 # pig_count were added there rather than forcing a misleading label onto an existing one.
 
 
+def _pen_budget(behaviour: pd.Series) -> dict:
+    """Share of pig-time per behaviour: every predicted box (one pig in one sampled frame) counts once.
+
+    This is what farm-monitoring's scripts/detector_eval.py does for predicted tracks (value_counts
+    over all boxes) and what deploy/event_record.md calls "share of pig-time". Averaging per-track
+    shares instead gives a short fragment of a lost-and-refound pig the weight of a whole pig. Measured
+    on 2019_12_02/000208 (our tracker made 69 tracks for 8 pigs) that flipped the true activity
+    contrast with 2019_12_02/000005 the wrong way; pooling gets the direction right.
+    """
+    return behaviour.value_counts(normalize=True).reindex(_behaviour.REPORTING_ORDER, fill_value=0.0).to_dict()
+
+
 def _events_for(fired: dict, severity: int, zscores: dict) -> list[dict]:
     events = []
     for rule, did_fire in fired.items():
@@ -142,13 +154,7 @@ def _analyze_video(path: Path, pen_id: str) -> dict:
     pred = _behaviour.predict_behaviour(feats)
     df = df.reset_index(drop=True)
     df["behaviour"] = pred["label"].to_numpy()  # per-row predicted class, same row order as df/feats
-    # Pen budget per farm-monitoring's scripts/activity_budget.py: each tracked pig's own
-    # hard-label time-share first (crosstab, normalized to sum to 1), THEN the simple average
-    # of those per-pig share vectors -- every pig weighted equally regardless of how many
-    # frames it was tracked for. NOT a pooled mean of per-row probabilities across all frames.
-    per_track_budget = pd.crosstab(df["track_id"], df["behaviour"]).reindex(columns=_behaviour.REPORTING_ORDER, fill_value=0)
-    per_track_budget = per_track_budget.div(per_track_budget.sum(1), axis=0)
-    budget = per_track_budget.mean().to_dict()
+    budget = _pen_budget(df["behaviour"])
     pigs_seen = float(df.groupby("frame")["track_id"].nunique().mean())
     track_speed = df.join(feats["speed_px_s"])
     motion_px_s = float(track_speed["speed_px_s"].dropna().mean()) if track_speed["speed_px_s"].notna().any() else 0.0

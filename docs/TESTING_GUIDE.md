@@ -61,7 +61,8 @@ Expect, in the result panel:
   one pig can be lost for a moment and re-found under a new id (the table shows when each track starts and ends). That is the
   simplified tracker's known limit, shown on purpose, not hidden.
 - **Pen activity budget**: seven bars (sleep, investigating, eat, standing, lying, walk, drink) adding up to 100%.
-  Each pig's own time share is computed first, then averaged across pigs, which is how farm-monitoring defines it.
+  It is the share of pig-time: every detected pig in every sampled frame counts once, as in farm-monitoring's
+  `detector_eval.py`. (Averaging per-track shares instead would let a lost-and-refound pig's short fragments count as whole pigs.)
 - **Fusion rules: not evaluated yet**. A brand-new pen has no history, so no rule can fire. That is correct.
 
 ### C. Audio (valence)
