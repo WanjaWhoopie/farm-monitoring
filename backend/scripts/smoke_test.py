@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import concurrent.futures
 import json
+import re
 import secrets
 import sys
 from pathlib import Path
@@ -83,6 +84,15 @@ def main() -> int:
     check(r["status"] == "completed" and 0 <= nv <= 1, "audio: valence scored", f"P(negative)={nv:.3f}")
     check(r["metrics"]["calls_this_upload"] == 1 and "call" not in r["metrics"]["fired_rules"],
           "audio: one clip = one call, so the call rule (needs >=5) cannot fire by itself")
+
+    # 4b. recordings made in a browser (camera / microphone): .webm files whose header frame rate is meaningless
+    r = upload(base, "video", "browser_recording.webm", "video/webm", f"Smoke-Camera-{run}")["result"]
+    sampled = r["metrics"].get("frames_sampled") or int(re.search(r"across (\d+) sampled", r["summary"]).group(1))
+    check(r["status"] == "completed" and sampled >= 8, "camera recording: the whole clip is sampled by timestamp (a 1000 fps header would give 1 frame)",
+          f"{sampled} frames sampled")
+    r = upload(base, "audio", "opus_sound.webm", "audio/webm", f"Smoke-Mic-{run}")["result"]
+    check(r["status"] == "completed" and 0 <= r["metrics"]["negative_valence"] <= 1,
+          "microphone recording: a .webm sound is decoded (needs FFmpeg) and scored", f"P(negative)={r['metrics']['negative_valence']:.3f}")
 
     # 5. video + audio at the same moment for one pen -> ONE fused window
     pen_fuse = f"Smoke-Fuse-{run}"

@@ -3,6 +3,8 @@
 The research clips claim 30 fps but were captured at ~6.04 fps. Features are computed in real
 seconds, so a mislabelled file must be sampled at the real rate (PIGSENSE_SOURCE_FPS=6.04).
 """
+from pathlib import Path
+
 import cv2
 import numpy as np
 import pytest
@@ -62,6 +64,45 @@ def test_frame_rate_chosen_for_the_upload_beats_the_env_setting_and_the_file(tmp
 def test_bad_frame_rate_for_the_upload_is_rejected(tmp_path):
     with pytest.raises(ValueError, match="Frame rate"):
         vm._video_timing(make_video(tmp_path / "v.mp4", 30, 30), requested=1000)
+
+
+BROWSER_WEBM = Path(__file__).parent / "assets" / "browser_recording.webm"  # a real Chrome MediaRecorder file
+
+
+def test_browser_recording_is_sampled_by_timestamp_not_by_the_1000_fps_header(monkeypatch):
+    """Chrome writes 1000 fps into a MediaRecorder .webm. Counting frames would keep 1 frame in 500."""
+    monkeypatch.delenv("PIGSENSE_SOURCE_FPS", raising=False)
+    fps, source, file_fps = vm._video_timing(BROWSER_WEBM)
+    assert file_fps == pytest.approx(1000) and source == vm.TIMESTAMP_SOURCE
+    assert 1 < fps < 100                                  # measured from the timestamps, not the header
+    samples = list(vm._sample_frames(BROWSER_WEBM, vm.SAMPLE_HZ, fps, file_fps, by_time=True))
+    times = [s[0] for s in samples]
+    assert len(samples) >= 8 and times == sorted(times)   # the whole recording, not one frame
+    assert all(b - a >= 0.45 for a, b in zip(times, times[1:]))   # about 2 samples per real second at most
+    assert all(s[0] == s[1] for s in samples)             # overlay time = real time for these files
+    assert len(list(vm._sample_frames(BROWSER_WEBM, vm.SAMPLE_HZ, 1000, 1000))) == 1   # what the old logic did
+
+
+def test_a_chosen_frame_rate_still_wins_over_timestamps(monkeypatch):
+    monkeypatch.delenv("PIGSENSE_SOURCE_FPS", raising=False)
+    fps, source, _ = vm._video_timing(BROWSER_WEBM, requested=15)
+    assert fps == 15 and source == "set for this upload"
+
+
+def test_by_time_sampling_on_a_normal_file_gives_two_samples_per_second(tmp_path):
+    path = make_video(tmp_path / "v.mp4", 30, 90)         # 3 s
+    samples = list(vm._sample_frames(path, vm.SAMPLE_HZ, 30, 30, by_time=True))
+    assert [round(s[0], 2) for s in samples] == pytest.approx([0, 0.5, 1.0, 1.5, 2.0, 2.5], abs=0.04)
+
+
+def test_the_browser_recording_goes_through_the_whole_video_analysis(monkeypatch, tmp_path):
+    monkeypatch.delenv("PIGSENSE_SOURCE_FPS", raising=False)
+    monkeypatch.setattr(vm._fusion, "DATA", tmp_path)     # never write into the real pen history
+    out = vm.predict(BROWSER_WEBM, "video", "Pen webm test")
+    assert out["status"] in ("completed",)                # no crash on a header-less browser file
+    assert "sampled frames" in out["summary"] or "No pigs" in out["summary"]
+    if out["metrics"].get("fps_source"):
+        assert out["metrics"]["fps_source"] == vm.TIMESTAMP_SOURCE and out["metrics"]["sample_interval_s"] == 0.5
 
 
 def test_predict_passes_the_chosen_rate_to_the_video_analysis(monkeypatch, tmp_path):

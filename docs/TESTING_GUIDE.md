@@ -40,7 +40,7 @@ python scripts/smoke_test.py --base http://127.0.0.1:8001
 python -m pytest -q                                # the repo's own tests incl. video timing (run from the repo root)
 ```
 
-The smoke test prints `[PASS]`/`[FAIL]` per check (28 checks) and exits non-zero on any failure. It uses a fresh
+The smoke test prints `[PASS]`/`[FAIL]` per check (30 checks) and exits non-zero on any failure. It uses a fresh
 pen name each run, so repeated runs never interfere. Every check is one of the manual steps below.
 
 ## 2. Manual walkthrough in the app
@@ -159,6 +159,30 @@ vs human +0.12. **The direction is right on all three; the size is compressed (a
 active, full size for eating).** Say it that way in the demo. A clearer pair would use 2019_11_11/000028 (mostly asleep)
 against 000208; it has not been downloaded.
 
+### I. Camera and microphone (a screen playing pig footage in front of the camera)
+On **AI Analysis**, the **Video** tab has **Record from your camera** and the **Audio** tab has **Record from your microphone**.
+A recording simply becomes the selected file, then **Run AI analysis** treats it exactly like an upload, so you get the same
+tracking overlay, tracked-pigs table, activity budget, fusion rules and Event summary.
+
+1. Play the pig footage full screen on another device (a phone or laptop) and aim the computer's camera at it.
+2. Video tab: pick the camera and a clip length (20 / 30 / 60 s or until you stop), keep **Also record sound** ticked, click
+   **Start camera**, then **Stop recording** (or wait). Allow camera and microphone access when the browser asks.
+3. Click **Run AI analysis**. The video is analysed first; the same recording's sound is then analysed on the same pen
+   ("Sound from the same recording") and the Event summary updates to hold both.
+4. Pen label and **Seed demo baseline** work as for any upload. Clips are sampled by each frame's own timestamp (a browser
+   recording has no fixed frame rate), so the Frame-rate control does not apply to them.
+
+What to know before relying on it:
+- The browser needs `localhost` or HTTPS, and **FFmpeg must be on the PATH** so the sound can be decoded (`ffmpeg -version`).
+- A phone screen filmed by a webcam is a degraded copy: lower resolution, moire, glare, and the detector's confidence and the
+  behaviour labels drop. Fill the camera view with the footage and avoid reflections. A real pen camera is the intended input.
+- **Sound is not identical to the file.** One recording's sound is scored as one call, and room sound, speaker quality and
+  compression change the score. Measured: the same call scored P(negative) 0.10 as a file but 0.74 after being looped, compressed
+  and re-recorded. Say so in the demo; use the audio **file** upload for the clean, repeatable number.
+- Voice processing (noise suppression, echo cancellation, auto gain) is switched off for recording, because it is made for speech.
+- Tested here with the browser's own recorder fed from the real footage and a real call (camera and microphone permission is
+  blocked in the tool's browser pane), not with physical camera hardware. Do one run on your own machine before the demo.
+
 ## 3. Resetting
 
 - One pen: delete `backend\data\pen_windows\<pen name with spaces as _>.json`, or click **Seed demo baseline** again
@@ -190,7 +214,8 @@ against 000208; it has not been downloaded.
 | Port 8000 already in use | Use another port and pass `--base http://127.0.0.1:<port>` to the smoke test. |
 | Speed / walk share look too high on dataset footage | The file's frame rate is wrong (the raw research clips claim 30 fps, truth is 6.04). On the Video tab set **Frame rate of this recording** to "Research dataset footage (6.04 fps)", or set `PIGSENSE_SOURCE_FPS=6.04` in `backend/.env` to apply it to every upload. The result shows `source fps` and `fps source` ("set for this upload", "override" or "file"). A camera that writes its true frame rate needs nothing. |
 | Send says "not configured" | `PIGSENSE_SUMMARY_PROVIDER` is `httpsms` but a setting is missing or a number is not like `+250788123456`. The status line lists what is missing. |
-| Console shows `demoRAF is not defined` | Existing bug in the scripted demo page's unload handler. Harmless, unrelated to the models. |
+| Camera or microphone button does nothing / "permission denied" | Allow camera and microphone for `localhost` in the browser's site settings; use `http://localhost` or HTTPS, not a LAN address. |
+| Sound from a recording fails to analyse | FFmpeg is missing from the PATH. Install it and restart the server. |
 | A rule "should" have fired but did not | Check `baseline_status` in the result: a field with no baseline at this hour of day cannot be scored. |
 
 ## 6. Five-minute demo order
@@ -201,22 +226,21 @@ against 000208; it has not been downloaded.
 4. **Fusion**: show the single stored window with both modalities (D).
 5. **Rules**: seed, upload normal, upload the 2-pig image twice, show the urgent alert (E).
 6. **Summary and send**: show the Event summary card (message + 24-byte record), click Send (dry run, or a real SMS if httpSMS is set up) (F).
-7. Finish on the limits table: what is wired and tested versus what needs one more component.
+7. Optional: record the same footage from a screen through the camera (I) and show it gives the same panels.
+8. Finish on the limits table: what is wired and tested versus what needs one more component.
 
-## 7. The app map: what is used, what is hidden
+## 7. The app map: what is used and what was removed
 
-| Page | What it is for | State |
-| --- | --- | --- |
-| **Overview** | Upload counts, recent activity, whether the vision and audio adapters are ready; shortcuts to AI Analysis and Farmer alerts | shown |
-| **AI Analysis** | The main page. Image / video / audio upload, **Frame rate** control (video), pen label, **Seed demo baseline**, and the results: tracking overlay, tracked pigs, pen budget, fusion-rule status, **Event summary and Send** | shown (core) |
-| **History** | Reopen any past result, including its overlay and summary | shown |
-| **Farmer alerts** | The alert inbox (where the urgent "fewer pigs" alert lands), message preview, email / Twilio connection status | shown |
-| **Model connections** | Status cards showing whether each adapter is ready, plus the "do not expose this publicly" note | shown (status only) |
-| **Live farm demo** | Scripted scenarios over documentary footage with simulated analytics and "demo" alerts; loads media from the internet. Not our pipeline | **hidden** |
-| **Live cameras & audio** | Browser webcam / microphone and IP-camera streams sampled into the same analyze path. Needs hardware and was never part of the tested flow | **hidden** |
-| Model connections: integration guide and sample JSON | A developer how-to that is out of date for this setup | **hidden** |
-| Overview shortcuts "animated demo" and "connect live devices" | Lead only to the hidden pages | **hidden** |
+| Page | What it is for |
+| --- | --- |
+| **Overview** | Upload counts, recent activity, whether the vision and audio adapters are ready; shortcuts to AI Analysis and Farmer alerts |
+| **AI Analysis** | The main page. Image / video / audio upload or **camera / microphone recording**, **Frame rate** control (video files), pen label, **Seed demo baseline**, and the results: tracking overlay, tracked pigs, pen budget, fusion-rule status, **Event summary and Send** |
+| **History** | Reopen any past result, including its overlay and summary |
+| **Farmer alerts** | The alert inbox (where the urgent "fewer pigs" alert lands), message preview, email / Twilio connection status |
+| **Model connections** | Status cards showing whether each adapter is ready, plus the "do not expose this publicly" note |
 
-Nothing was deleted. Every hidden item is in `frontend/index.html` behind a `hidden` class: delete that one word to bring it
-back (the nav items carry a `title` saying why they are hidden). Their scripts still load, so the browser console may show a
-`demoRAF is not defined` message and a missing demo-footage file; both are harmless.
+Removed from the app (still in the git history if ever wanted): the **Live farm demo** page (scripted scenarios over
+documentary footage, with simulated analytics), the **Live cameras & audio** page (it sent a still frame every 8 s, so it never got
+tracking, a budget or fusion; camera recording now lives in AI Analysis), the AI-generated fallback image, and the demo-footage
+downloader. The one synthetic thing left is **Seed demo baseline**: it writes a week of normal history for a pen so the rules have
+something to compare with. It never makes a rule fire; real rules fire only on what a recording looks like against it.

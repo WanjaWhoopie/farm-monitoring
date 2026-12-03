@@ -1,25 +1,33 @@
-"""No cartoon rendering or unlabelled AI results in the documentary demo."""
-from pathlib import Path
+"""The frontend is served, and it contains no scripted demo pages or generated imagery."""
 from fastapi.testclient import TestClient
 from app.main import app
 from app.core.config import FRONTEND
 
-def test_modular_frontend_assets_are_served():
-    client=TestClient(app)
-    assert client.get('/api/health').json()['status']=='ok'
-    index=client.get('/')
-    assert index.status_code==200
-    assert 'demoFootage' in index.text
-    assert 'SCRIPTED ANALYTICS' in index.text
-    for asset in ['/static/css/style.css','/static/js/app.js','/static/js/monitoring.js','/static/media/demo-fallback.jpg']:
-        response=client.get(asset)
-        assert response.status_code==200 and len(response.content)>100
 
-def test_no_fake_cartoons_or_generated_health_claim():
-    index=(FRONTEND/'index.html').read_text(encoding='utf-8')
-    script=(FRONTEND/'public/static/js/monitoring.js').read_text(encoding='utf-8')
-    assert 'demoCanvas' not in index
-    assert 'drawPig(' not in script
-    assert 'SIMULATED' in index
-    assert 'not observations or AI inference from that footage' in index
-    assert 'AI-GENERATED STILL' in script
+def test_modular_frontend_assets_are_served():
+    client = TestClient(app)
+    assert client.get('/api/health').json()['status'] == 'ok'
+    index = client.get('/')
+    assert index.status_code == 200
+    assert index.headers['cache-control'] == 'no-cache'   # a stale page must never pair with newer JavaScript
+    for asset in ['/static/css/style.css', '/static/js/app.js', '/static/js/monitoring.js']:
+        response = client.get(asset)
+        assert response.status_code == 200 and len(response.content) > 100
+        assert response.headers['cache-control'] == 'no-cache'
+
+
+def test_no_scripted_demo_or_generated_imagery_in_the_app():
+    index = (FRONTEND / 'index.html').read_text(encoding='utf-8')
+    scripts = [(FRONTEND / f'public/static/js/{n}.js').read_text(encoding='utf-8') for n in ('app', 'monitoring')]
+    for gone in ('demoFootage', 'SCRIPTED', 'page-demo', 'page-live', 'demo-fallback', 'real-pigs', 'drawPig(', 'demoCanvas'):
+        assert gone not in index and not any(gone in s for s in scripts), gone
+    assert not (FRONTEND / 'public/static/media/demo-fallback.jpg').exists()
+
+
+def test_camera_and_microphone_recording_use_the_upload_path():
+    """Recordings become a selected file and go through Run AI analysis (/api/analyze), nothing separate."""
+    index = (FRONTEND / 'index.html').read_text(encoding='utf-8')
+    app_js = (FRONTEND / 'public/static/js/app.js').read_text(encoding='utf-8')
+    assert 'id="camBtn"' in index and 'id="recordBtn"' in index
+    assert "selectFile(file)" in app_js and "/api/analyze" in app_js
+    assert "noiseSuppression:false" in app_js   # animal sounds must not be filtered like a voice

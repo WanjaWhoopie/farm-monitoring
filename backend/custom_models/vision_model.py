@@ -112,19 +112,56 @@ def _video_timing(path: Path, requested: float | None = None) -> tuple[float, st
     override = _source_fps_override()
     if override:
         return override, "override (PIGSENSE_SOURCE_FPS)", file_fps
+    if _uses_timestamps(path, file_fps):
+        return _measure_fps(path), TIMESTAMP_SOURCE, file_fps
     if file_fps > 0:
         return file_fps, "file", file_fps
     return DEFAULT_FPS, f"assumed {DEFAULT_FPS} (file reports no frame rate)", file_fps
 
 
-def _sample_frames(path: Path, target_hz: float, fps: float, file_fps: float):
+TIMESTAMP_SOURCE = "timestamps in the file (browser recording)"
+
+
+def _uses_timestamps(path: Path, file_fps: float) -> bool:
+    """Browser recordings (MediaRecorder .webm) have no fixed frame rate: the header says 1000 fps while
+    the frames arrive at an irregular ~15-30 per second. Counting frames would sample once per 500
+    frames, so these files are sampled by each frame's own timestamp instead. Any file with a
+    missing or impossible header rate is treated the same way."""
+    return path.suffix.lower() == ".webm" or not 0 < file_fps <= 240
+
+
+def _measure_fps(path: Path) -> float:
+    """Average frame rate from the frame timestamps (for reporting only)."""
+    cap = cv2.VideoCapture(str(path))
+    frames, last = 0, 0.0
+    while cap.grab():
+        frames += 1
+        last = max(last, cap.get(cv2.CAP_PROP_POS_MSEC))
+    cap.release()
+    return (frames - 1) / (last / 1000.0) if frames > 1 and last > 0 else DEFAULT_FPS
+
+
+def _sample_frames(path: Path, target_hz: float, fps: float, file_fps: float, by_time: bool = False):
     """Yield (real seconds, playback seconds, frame) about target_hz times per real second.
 
     Real seconds (idx / fps) feed speed and the behaviour features. Playback seconds
     (idx / file_fps) are what a browser's video.currentTime shows, so the UI overlay stays in
-    sync even when fps is overridden.
+    sync even when fps is overridden. With by_time the frame's own timestamp is both (browser recordings).
     """
     cap = cv2.VideoCapture(str(path))
+    if by_time:
+        interval, next_t, prev = 1.0 / target_hz, 0.0, 0.0
+        while True:
+            ok, frame = cap.read()
+            if not ok:
+                break
+            t = max(cap.get(cv2.CAP_PROP_POS_MSEC) / 1000.0, prev)  # never run backwards
+            prev = t
+            if t >= next_t - 1e-6:
+                yield t, t, cv2.resize(frame, (FRAME_W, FRAME_H))
+                next_t = t + interval  # at least 0.5 s after the last kept frame, even after a gap
+        cap.release()
+        return
     step = max(1, round(fps / target_hz))
     play_fps = file_fps if file_fps > 0 else fps
     idx = 0
@@ -140,11 +177,12 @@ def _sample_frames(path: Path, target_hz: float, fps: float, file_fps: float):
 
 def _analyze_video(path: Path, pen_id: str, requested_fps: float | None = None) -> dict:
     fps, fps_source, file_fps = _video_timing(path, requested_fps)
-    sample_interval_s = max(1, round(fps / SAMPLE_HZ)) / fps
+    by_time = fps_source == TIMESTAMP_SOURCE
+    sample_interval_s = 1.0 / SAMPLE_HZ if by_time else max(1, round(fps / SAMPLE_HZ)) / fps
     tracker = _tracker.GreedyIouTracker()
     rows = []
     frame_count = 0
-    for elapsed_seconds, play_seconds, frame in _sample_frames(path, SAMPLE_HZ, fps, file_fps):
+    for elapsed_seconds, play_seconds, frame in _sample_frames(path, SAMPLE_HZ, fps, file_fps, by_time):
         boxes = _detector.detect(frame)
         frame_count += 1
         if len(boxes) == 0:

@@ -74,7 +74,9 @@
     $('#uploadTypes').textContent=({image:'JPG, PNG, WEBP',video:'MP4, MOV, WEBM',audio:'WAV, MP3, M4A, OGG, WEBM'})[type];
     $('#fileInput').accept=({image:'image/jpeg,image/png,image/webp',video:'video/mp4,video/quicktime,video/webm',audio:'audio/wav,audio/mpeg,audio/mp4,audio/ogg,audio/webm,.m4a'})[type];
     $('#recordArea').classList.toggle('hidden',type!=='audio');
+    $('#camArea').classList.toggle('hidden',type!=='video');
     $('#fpsField').classList.toggle('hidden',type!=='video');
+    stopCamera(true);
     resetSelectedFile();
   }
   $$('.type-option').forEach(el=>el.addEventListener('click',()=>changeType(el.dataset.type)));
@@ -121,6 +123,8 @@
     } else if(type==='video'){
       const wrapper=document.createElement('div');wrapper.className='image-wrap';
       const video=document.createElement('video');video.className='preview-media';video.controls=true;video.src=url;video.preload='metadata';
+      // A browser recording has no length in its header, so it cannot seek until the browser is made to find the end.
+      video.addEventListener('loadedmetadata',()=>{if(video.duration===Infinity){video.currentTime=1e101;video.addEventListener('timeupdate',()=>{video.currentTime=0;},{once:true});}});
       const canvas=document.createElement('canvas');canvas.className='bbox-canvas';
       wrapper.append(video,canvas);container.append(wrapper);
       attachTrackOverlay(video,canvas,result?.detections);
@@ -259,9 +263,12 @@
     const pen=$('#penId').value.trim();if(!pen){toast('Enter a pen or location label.');return;}
     const form=new FormData();form.append('file',state.selectedFile);form.append('media_type',state.mediaType);form.append('pen_id',pen);
     if(state.mediaType==='video'){
-      const choice=$('#sourceFps').value;const fps=choice==='custom'?$('#sourceFpsCustom').value.trim():choice;
-      if(choice==='custom'&&!(Number(fps)>0&&Number(fps)<=240)){toast('Enter a frame rate between 0 and 240.');return;}
-      if(fps)form.append('source_fps',fps);
+      // A camera recording carries its own timestamps; the frame-rate choice is for mislabelled files only.
+      if(!state.selectedFile._camera){
+        const choice=$('#sourceFps').value;const fps=choice==='custom'?$('#sourceFpsCustom').value.trim():choice;
+        if(choice==='custom'&&!(Number(fps)>0&&Number(fps)<=240)){toast('Enter a frame rate between 0 and 240.');return;}
+        if(fps)form.append('source_fps',fps);
+      }
     }
     $('#analyzeBtn').disabled=true;$('#analyzeBtnLabel').textContent='Processing recording...';
     $('#resultStatus').className='status status-warning';$('#resultStatus').textContent='Processing';
@@ -277,6 +284,7 @@
         if(img&&canvas){if(img.complete)drawBoxes(img,canvas,data.result.detections);else img.onload=()=>drawBoxes(img,canvas,data.result.detections);}
       } else if(state.mediaType==='video'){
         attachTrackOverlay($('#preview video'),$('#preview canvas'),data.result.detections);
+        if(state.selectedFile._camera&&state.selectedFile._hasSound)await analyseTakeSound(state.selectedFile,pen);
       }
       toast(data.status==='completed'?'AI analysis finished and saved.':data.status==='error'?'Recording saved, but model inference failed.':'Recording saved. Connect an AI model to generate predictions.');
       loadOverview();
@@ -311,7 +319,8 @@
     if(state.recorder&&state.recorder.state==='recording'){state.recorder.stop();$('#recordBtn').textContent='● Start recording';return;}
     if(!navigator.mediaDevices?.getUserMedia||!window.MediaRecorder){toast('Microphone recording is not supported in this browser. Upload an audio file instead.');return;}
     try{
-      state.stream=await navigator.mediaDevices.getUserMedia({audio:true});
+      // Voice processing is switched off: noise suppression and auto-gain are meant for speech and would flatten animal sounds.
+      state.stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}});
       const mime=MediaRecorder.isTypeSupported('audio/webm')?'audio/webm':MediaRecorder.isTypeSupported('audio/ogg')?'audio/ogg':'';
       if(!mime){state.stream.getTracks().forEach(t=>t.stop());toast('Browser cannot create WebM or OGG recordings. Upload a WAV or MP3 file.');return;}
       state.chunks=[];state.recorder=new MediaRecorder(state.stream,{mimeType:mime});
@@ -325,5 +334,76 @@
       state.recorder.start();$('#recordBtn').textContent='■ Stop recording';toast('Recording microphone audio...');
     }catch(err){toast(`Could not record microphone: ${err.message}`);}
   });
+  // ---- Record from the camera (Video tab): the clip becomes the selected file and goes through the same Run analysis path as an upload.
+  const cam={stream:null,recorder:null,chunks:[],stopTimer:null,tick:null,start:0,limit:0,discard:false,sound:false};
+  const clock=s=>`${Math.floor(s/60)}:${String(Math.floor(s%60)).padStart(2,'0')}`;
+  async function listCameras(){
+    try{
+      const devices=(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==='videoinput');const chosen=$('#camDevice').value;
+      $('#camDevice').innerHTML='<option value="">Default camera</option>'+devices.map((d,i)=>`<option value="${escapeHtml(d.deviceId)}">${escapeHtml(d.label||`Camera ${i+1}`)}</option>`).join('');
+      if([...$('#camDevice').options].some(o=>o.value===chosen))$('#camDevice').value=chosen;
+    }catch{}
+  }
+  function stopCamera(discard=false){
+    clearTimeout(cam.stopTimer);clearInterval(cam.tick);cam.stopTimer=cam.tick=null;
+    if(cam.recorder&&cam.recorder.state==='recording'){cam.discard=discard;cam.recorder.stop();return;}
+    cam.stream?.getTracks().forEach(t=>t.stop());cam.stream=null;cam.recorder=null;
+    $('#camBtn').textContent='● Start camera';
+  }
+  async function startCamera(){
+    if(!navigator.mediaDevices?.getUserMedia||!window.MediaRecorder){toast('This browser cannot record from a camera here (it needs localhost or HTTPS). Upload a video file instead.');return;}
+    const id=$('#camDevice').value;const video={deviceId:id?{exact:id}:undefined,width:{ideal:1280},height:{ideal:720}};
+    // Noise suppression and auto-gain are switched off: they are meant for voices and would flatten animal sounds.
+    const audio={echoCancellation:false,noiseSuppression:false,autoGainControl:false};
+    try{
+      try{cam.stream=await navigator.mediaDevices.getUserMedia({video,audio:$('#camSound').checked?audio:false});}
+      catch(err){
+        if(!$('#camSound').checked)throw err;
+        cam.stream=await navigator.mediaDevices.getUserMedia({video,audio:false});toast('Microphone unavailable, recording the picture only.');
+      }
+    }catch(err){toast(`Could not use the camera: ${err.message}`);cam.stream=null;return;}
+    cam.sound=cam.stream.getAudioTracks().length>0;
+    const picture=['video/webm;codecs=vp9','video/webm;codecs=vp8'];
+    const mime=(cam.sound?picture.map(t=>t+',opus'):picture).concat(['video/webm']).find(t=>MediaRecorder.isTypeSupported(t));
+    if(!mime){cam.stream.getTracks().forEach(t=>t.stop());toast('This browser cannot record WebM video. Upload a video file instead.');return;}
+    listCameras();resetSelectedFile();
+    const wrap=$('#preview');wrap.className='preview-wrap';
+    wrap.innerHTML='<div class="cam-live"><video muted playsinline autoplay></video><span class="rec-badge"><i></i><b id="recTime">REC 0:00</b></span></div>';
+    wrap.querySelector('video').srcObject=cam.stream;
+    cam.chunks=[];cam.discard=false;cam.limit=Number($('#camLength').value)||0;
+    cam.recorder=new MediaRecorder(cam.stream,{mimeType:mime,videoBitsPerSecond:2500000});
+    cam.recorder.ondataavailable=e=>{if(e.data.size)cam.chunks.push(e.data);};
+    cam.recorder.onstop=()=>{
+      const kept=!cam.discard&&cam.chunks.length;const hadSound=cam.sound;
+      cam.stream?.getTracks().forEach(t=>t.stop());cam.stream=null;cam.recorder=null;$('#camBtn').textContent='● Start camera';
+      if(!kept){clearPreview();return;}
+      const file=new File(cam.chunks,`camera-${Date.now()}.webm`,{type:'video/webm'});file._camera=true;file._hasSound=hadSound;
+      selectFile(file);toast(`Recorded ${clock((Date.now()-cam.start)/1000)}. Click "Run AI analysis".`);
+    };
+    cam.start=Date.now();cam.recorder.start(1000);$('#camBtn').textContent='■ Stop recording';
+    $('#analyzeBtn').disabled=true;$('#analyzeBtnLabel').textContent='Recording from the camera...';
+    cam.tick=setInterval(()=>{const s=(Date.now()-cam.start)/1000;const el=$('#recTime');if(el)el.textContent=`REC ${clock(s)}${cam.limit?` / ${clock(cam.limit)}`:''}`;},250);
+    if(cam.limit)cam.stopTimer=setTimeout(()=>stopCamera(),cam.limit*1000);
+  }
+  $('#camBtn').addEventListener('click',()=>{if(cam.recorder)stopCamera();else startCamera();});
+  window.addEventListener('beforeunload',()=>stopCamera(true));
+  // The same recording's sound goes through the audio model on the same pen, so the two fuse into one event summary.
+  async function analyseTakeSound(file,pen){
+    const form=new FormData();form.append('file',new File([file],file.name.replace(/\.webm$/,'-sound.webm'),{type:'audio/webm'}));
+    form.append('media_type','audio');form.append('pen_id',pen);
+    let strip;
+    try{
+      const data=await request('/api/analyze',{method:'POST',body:form});const r=data.result||{};
+      if(r.status==='completed'){
+        strip=`<div class="sound-strip"><strong>Sound from the same recording</strong><br>${escapeHtml(r.summary||'Analysed')}</div>`;
+        const rule=$('#resultPanel .rule-strip'),card=$('#resultPanel .summary-card');
+        if(rule&&fusionPanel(r.metrics))rule.outerHTML=fusionPanel(r.metrics);
+        if(card&&r.event_summary)card.outerHTML=summaryPanel(r.event_summary);
+        hydrateSummaryProvider();
+      }else strip=`<div class="sound-strip"><strong>Sound could not be analysed</strong><br>${escapeHtml(r.message||r.summary||'The audio model returned no result.')}</div>`;
+    }catch(err){strip=`<div class="sound-strip"><strong>Sound could not be analysed</strong><br>${escapeHtml(err.message)}</div>`;}
+    const anchor=$('#resultPanel .rule-strip')||$('#resultPanel .summary-card');
+    if(anchor)anchor.insertAdjacentHTML('beforebegin',strip);else $('#resultPanel').insertAdjacentHTML('beforeend',strip);
+  }
   loadStatus();loadOverview();
 })();

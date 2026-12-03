@@ -101,3 +101,12 @@
 .summary-meta{font-size:10px;color:#7f978c;line-height:1.6;overflow-wrap:anywhere}.summary-meta code{background:#eef4f0;padding:1px 4px;border-radius:3px;color:#2d7964}
 .summary-card details{margin-top:6px;font-size:10px;color:#7f978c}.summary-json{margin:6px 0 0;max-height:190px;overflow:auto;background:#152c2b;color:#b9f1d6;padding:10px;border-radius:8px;font-size:10px}
 .summary-send{display:flex;flex-direction:column;gap:6px;margin-top:10px}.summary-send .btn{width:100%;justify-content:center}
+
+/* Camera recording (AI Analysis, Video tab) */
+.cam-info{flex:1 1 100%}.cam-options{display:flex;gap:8px;margin:8px 0 6px;flex-wrap:wrap}.cam-options select{flex:1 1 120px;padding:8px 10px}
+.cam-sound{display:flex;align-items:center;gap:7px;font-size:10px;color:#5d7469}.cam-sound input{width:auto}
+#camArea .btn{width:100%;justify-content:center}
+.cam-live{position:relative}.cam-live video{width:100%;display:block;border-radius:10px;background:#0b1f1b}
+.rec-badge{position:absolute;top:10px;left:10px;display:flex;align-items:center;gap:6px;padding:5px 10px;border-radius:20px;background:rgba(160,30,30,.92);color:#fff;font-size:11px;font-weight:800;letter-spacing:.6px}
+.rec-badge i{width:8px;height:8px;border-radius:50%;background:#fff;animation:recblink 1s infinite}@keyframes recblink{50%{opacity:.25}}
+.sound-strip{margin-top:12px;padding:10px 12px;border-radius:9px;background:#eef6f1;border:1px solid #d9eadf;font-size:11px;line-height:1.55;color:#2c4a40}

@@ -17,7 +17,14 @@ app.include_router(summary.router)
 FRONTEND_DIST = FRONTEND / 'dist'
 STATIC = FRONTEND_DIST / 'static' if (FRONTEND_DIST / 'static').exists() else FRONTEND / 'public' / 'static'
 INDEX = FRONTEND_DIST / 'index.html' if (FRONTEND_DIST / 'index.html').is_file() else FRONTEND / 'index.html'
-app.mount('/static', StaticFiles(directory=STATIC), name='frontend-static')
+class RevalidatedStatic(StaticFiles):
+    """Static files are revalidated on every load (cheap 304s), so an updated script is never paired with an old page."""
+    async def get_response(self, path, scope):
+        response = await super().get_response(path, scope)
+        response.headers['Cache-Control'] = 'no-cache'
+        return response
+
+app.mount('/static', RevalidatedStatic(directory=STATIC), name='frontend-static')
 
 @app.get('/', include_in_schema=False)
 def home():
