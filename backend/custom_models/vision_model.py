@@ -79,15 +79,29 @@ def _analyze_video(path: Path, pen_id: str) -> dict:
     df = pd.DataFrame(rows)
     feats = _behaviour.build_features(df)
     pred = _behaviour.predict_behaviour(feats)
+    df = df.reset_index(drop=True)
+    df["behaviour"] = pred["label"].to_numpy()  # per-row predicted class, same row order as df/feats
     budget = pred[_behaviour.REPORTING_ORDER].mean().to_dict()
     pigs_seen = float(df.groupby("frame")["track_id"].nunique().mean())
     track_speed = df.join(feats["speed_px_s"])
     motion_px_s = float(track_speed["speed_px_s"].dropna().mean()) if track_speed["speed_px_s"].notna().any() else 0.0
 
-    window = _fusion.merge_window(pen_id, {"pigs_seen": pigs_seen, "motion_px_s": motion_px_s, **budget})
-    result = _fusion.evaluate(pen_id, window)
+    window, result = _fusion.merge_and_evaluate(pen_id, {"pigs_seen": pigs_seen, "motion_px_s": motion_px_s, **budget})
 
-    detections = [{"label": "pig", "confidence": round(float(r.score), 4),
+    # Per tracked pig: how many sampled frames it was followed across, and its most common
+    # predicted behaviour over that span -- this is what makes the tracking itself visible,
+    # not just an aggregate pen-level budget.
+    tracks = []
+    for tid, g in df.groupby("track_id"):
+        counts = g["behaviour"].value_counts()
+        tracks.append({"track_id": int(tid), "frames_tracked": int(len(g)),
+                       "first_seen_s": round(float(g["elapsed_seconds"].min()), 1),
+                       "last_seen_s": round(float(g["elapsed_seconds"].max()), 1),
+                       "dominant_behaviour": str(counts.idxmax()), "behaviour_votes": counts.to_dict()})
+    tracks.sort(key=lambda t: -t["frames_tracked"])
+
+    detections = [{"label": f"pig #{int(r.track_id)}: {r.behaviour}", "confidence": round(float(r.score), 4),
+                   "track_id": int(r.track_id), "behaviour": r.behaviour, "frame": int(r.frame),
                    "box": [round(float(r.x), 1), round(float(r.y), 1), round(float(r.x + r.width), 1), round(float(r.y + r.height), 1)]}
                   for r in df.itertuples()][:200]
     events = _events_for(result["fired"], result["severity"], result["zscores"])
@@ -95,12 +109,14 @@ def _analyze_video(path: Path, pen_id: str) -> dict:
     note = (f"baseline not yet established for: {', '.join(thin_baseline)} (need more history at this hour of day)"
             if thin_baseline else "baseline established for all fields")
     return {"status": "completed",
-            "summary": f"{len(budget)}-behaviour budget over {frame_count} sampled frames; severity {result['severity']}. {note}",
+            "summary": f"Tracked {len(tracks)} pig(s) across {frame_count} sampled frames; 7-behaviour budget computed; "
+                       f"severity {result['severity']}. {note}",
             "detections": detections, "events": events,
             "metrics": {"pig_count": round(pigs_seen, 2), "motion_px_s": round(motion_px_s, 1),
                        "budget": {k: round(v, 3) for k, v in budget.items()}, "severity": result["severity"],
                        "fired_rules": [r for r, v in result["fired"].items() if v],
-                       "windows_of_history": result["windows_of_history"], "baseline_status": result["baseline_status"]}}
+                       "windows_of_history": result["windows_of_history"], "baseline_status": result["baseline_status"],
+                       "tracks": tracks}}
 
 
 def predict(path: Path, media_type: str, pen_id: str = "unknown") -> dict:

@@ -22,8 +22,7 @@ def predict(path: Path, media_type: str, pen_id: str = "unknown") -> dict:
         return {"status": "error", "summary": "Audio adapter failed",
                 "message": f"{type(exc).__name__}: {exc}", "detections": [], "events": [], "metrics": {}}
     neg = result["negative_valence"]
-    window = _fusion.merge_window(pen_id, {"calls": 1, "neg_valence": neg})
-    fused = _fusion.evaluate(pen_id, window)
+    window, fused = _fusion.merge_and_evaluate(pen_id, {"calls": 1, "neg_valence": neg})
     events = []
     label = "distress" if neg >= 0.5 else "normal behavior"
     events.append({"label": label, "confidence": round(float(neg if neg >= 0.5 else 1 - neg), 4),

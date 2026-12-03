@@ -13,7 +13,9 @@ honestly (see "baseline_status" below), not papered over.
 from __future__ import annotations
 
 import json
+import threading
 import time
+from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
@@ -23,6 +25,18 @@ import pandas as pd
 MODELS = Path(__file__).resolve().parent.parent / "models"
 DATA = Path(__file__).resolve().parent.parent / "data" / "pen_windows"
 DATA.mkdir(parents=True, exist_ok=True)
+
+# A video upload's merge_window + evaluate call can take tens of seconds (model inference),
+# during which a concurrent audio upload for the SAME pen must not read-modify-write the same
+# history file at the same time -- confirmed by a stress test to cause real lost updates
+# (threading.Lock per pen, not a global lock, so different pens never block each other).
+_pen_locks: dict[str, threading.Lock] = defaultdict(threading.Lock)
+_locks_guard = threading.Lock()
+
+
+def _lock_for(pen_id: str) -> threading.Lock:
+    with _locks_guard:
+        return _pen_locks[pen_id]
 
 REST = ["sleep", "lying"]
 ACTIVE = ["investigating", "eat", "walk", "drink"]
@@ -184,6 +198,19 @@ def evaluate(pen_id: str, window: dict) -> dict:
     return {"zscores": {k: v for k, v in z.items() if k.startswith("z_")}, "raw": raw, "fired": fired,
             "severity": severity, "baseline_status": baseline_status,
             "windows_of_history": len(history)}
+
+
+def merge_and_evaluate(pen_id: str, fields: dict[str, Any]) -> tuple[dict, dict]:
+    """merge_window + evaluate as one atomic step per pen. Use this from adapters instead of
+    calling merge_window and evaluate separately -- a video upload's inference can take tens of
+    seconds, and a concurrent audio upload for the same pen landing in between those two calls
+    silently loses updates otherwise (confirmed with a concurrency stress test). Returns
+    (window, result), the same two values merge_window and evaluate would have returned.
+    """
+    with _lock_for(pen_id):
+        window = merge_window(pen_id, fields)
+        result = evaluate(pen_id, window)
+    return window, result
 
 
 _NORMAL_WINDOW = {"pigs_seen": 8.0, "motion_px_s": 40.0, "sleep": 0.1, "investigating": 0.3, "eat": 0.25,
