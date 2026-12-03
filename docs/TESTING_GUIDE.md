@@ -27,7 +27,7 @@ Test files live in `backend/tests/assets/`:
 | --- | --- | --- |
 | `pig_pen_8_pigs.jpg` | One real frame, 8 pigs visible | 8 detections |
 | `pig_pen_2_pigs.png` | A crop of that frame showing 2 pigs ("the camera sees fewer pigs") | 2 detections |
-| `pig_clip_10s.mp4` | 10 s of real footage, same pen | ~9 tracks, budget sums to 100% |
+| `pig_clip_25s.mp4` | 25 s of real footage, same pen, stored with its **true** frame rate (6.04 fps) | ~9 tracks, a box every 0.5 s, budget sums to 100% |
 | `pig_call.wav` | One real pig call (Soundwel, isolation context) | P(negative) about 0.10 |
 
 ## 1. Automated check (about 1 minute)
@@ -37,10 +37,10 @@ With the server running, from the `backend` folder:
 ```powershell
 python scripts/smoke_test.py                       # default http://127.0.0.1:8000
 python scripts/smoke_test.py --base http://127.0.0.1:8001
-python -m pytest -q                                # the repo's own 9 tests (run from the repo root)
+python -m pytest -q                                # the repo's own tests incl. video timing (run from the repo root)
 ```
 
-The smoke test prints `[PASS]`/`[FAIL]` per check (22 checks) and exits non-zero on any failure. It uses a fresh
+The smoke test prints `[PASS]`/`[FAIL]` per check (23 checks) and exits non-zero on any failure. It uses a fresh
 pen name each run, so repeated runs never interfere. Every check is one of the manual steps below.
 
 ## 2. Manual walkthrough in the app
@@ -53,12 +53,12 @@ Pen `Test A`, file `pig_pen_8_pigs.jpg`.
 Expect: 8 green boxes drawn on the photo, **pig count 8**, each box at 79% or above.
 
 ### B. Tracking + behaviour (video), the main demo
-Pen `Test B`, file `pig_clip_10s.mp4`. Wait about 10 s.
+Pen `Test B`, file `pig_clip_25s.mp4`. Wait about 20 s.
 Expect, in the result panel:
 - The video plays with **coloured boxes over every pig**, each labelled `#<track id> <behaviour>`.
   Press play and the boxes follow the pigs; the colour of a track stays the same.
 - **Tracked pigs table**: one row per track, with frames followed and time span. You will see about **9 tracks for 8 pigs**:
-  one pig is lost for a moment and re-found under a new id (`#6` ends at 2 s, `#8` starts at 2.5 s). That is the
+  one pig can be lost for a moment and re-found under a new id (the table shows when each track starts and ends). That is the
   simplified tracker's known limit, shown on purpose, not hidden.
 - **Pen activity budget**: seven bars (sleep, investigating, eat, standing, lying, walk, drink) adding up to 100%.
   Each pig's own time share is computed first, then averaged across pigs, which is how farm-monitoring defines it.
@@ -73,7 +73,7 @@ pipeline runs, not that the model is right.
 
 ### D. Video and audio fuse into one window
 Use the **same pen** for both, within the same 5-minute slot of the clock (slots end at :00, :05, :10, ...; if you
-cross one, the two uploads land in separate windows): upload `pig_clip_10s.mp4`, then `pig_call.wav`, pen `Test D`.
+cross one, the two uploads land in separate windows): upload `pig_clip_25s.mp4`, then `pig_call.wav`, pen `Test D`.
 Then check the stored window (this is the proof both modalities landed in one record):
 
 ```powershell
@@ -121,6 +121,7 @@ a few minutes on CPU.
 | About 9 tracks for 8 pigs | The tracker is a simple greedy IoU matcher, not ByteTrack (`custom_models/_tracker.py`). |
 | New pens have no baseline | Rules compare against the pen's own history (7 days on a real farm). The seed button supplies synthetic normal history for demos only. |
 | Windows are per observation | A window is one video/image plus at most one audio clip. On a device sending one record per 5 minutes this is identical to 5-minute windows. |
+| Video timing | Behaviour features need real time (a box every 0.5 s). The app trusts the file's frame rate unless `PIGSENSE_SOURCE_FPS` is set, so mislabelled footage must be configured. |
 | Detector threshold | The webapp uses 0.25 (the validated value). The Edge Impulse C++ export used 0.8; accuracy numbers elsewhere are at 0.25. |
 
 ## 5. Troubleshooting
@@ -131,6 +132,7 @@ a few minutes on CPU.
 | Result lacks tracks / new UI missing | The server or browser is running old code. Restart the server and hard-refresh (Ctrl+F5). |
 | `FileNotFoundError` for an `.onnx` file | Copy the model files per `backend/models/README.md`. |
 | Port 8000 already in use | Use another port and pass `--base http://127.0.0.1:<port>` to the smoke test. |
+| Speed / walk share look too high on dataset footage | The file's frame rate is wrong (the research clips claim 30 fps, truth is 6.04). Set `PIGSENSE_SOURCE_FPS=6.04` in `backend/.env` and restart. The result shows `source fps` and `fps source` so you can see which was used. A camera that writes its true frame rate needs nothing. |
 | Console shows `demoRAF is not defined` | Existing bug in the scripted demo page's unload handler. Harmless, unrelated to the models. |
 | A rule "should" have fired but did not | Check `baseline_status` in the result: a field with no baseline at this hour of day cannot be scored. |
 

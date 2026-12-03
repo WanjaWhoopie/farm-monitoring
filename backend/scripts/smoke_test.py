@@ -4,7 +4,7 @@
     python scripts/smoke_test.py --base http://127.0.0.1:8001
 
 Uses the small files in tests/assets/ and fresh pen names each run (so earlier runs never
-interfere). Takes about 30-60 s on CPU. Exit code 0 only if every check passes.
+interfere). Takes about 1-2 minutes on CPU (two 25 s video analyses). Exit code 0 only if every check passes.
 Each check mirrors a step in docs/TESTING_GUIDE.md, so a failure here points at that step.
 """
 from __future__ import annotations
@@ -61,7 +61,7 @@ def main() -> int:
 
     # 3. video: detect -> track -> classify -> pen budget
     pen_vid = f"Smoke-Video-{run}"
-    r = upload(base, "video", "pig_clip_10s.mp4", "video/mp4", pen_vid)["result"]
+    r = upload(base, "video", "pig_clip_25s.mp4", "video/mp4", pen_vid)["result"]
     m = r["metrics"]
     check(r["status"] == "completed", "video: analysis completed", r["summary"][:90])
     tracks = m.get("tracks", [])
@@ -71,8 +71,11 @@ def main() -> int:
           "video: detections carry a timestamp + box so the UI can draw tracks over the playing video")
     check(abs(sum(m["budget"].values()) - 1.0) < 0.01, "video: pen budget sums to 1", json.dumps(m["budget"]))
     check(set(m["budget"]) == {"sleep", "investigating", "eat", "standing", "lying", "walk", "drink"}, "video: budget has the 7 behaviours")
-    check(max(t["frames_tracked"] for t in tracks) >= 15, "video: at least one pig followed across the whole clip",
-          f"longest track {max(t['frames_tracked'] for t in tracks)} frames")
+    check(max(t["frames_tracked"] for t in tracks) >= 40, "video: at least one pig followed across the whole clip",
+          f"longest track {max(t['frames_tracked'] for t in tracks)} of ~50 samples")
+    check(abs(m["source_fps"] - 6.04) < 0.05 and m["fps_source"] == "file" and 0.45 <= m["sample_interval_s"] <= 0.55,
+          "video: sampled in real time (6.04 fps clip -> a box every ~0.5 s, as the behaviour model was trained)",
+          f"fps {m['source_fps']} from {m['fps_source']}, interval {m['sample_interval_s']} s, speed {m['motion_px_s']} px/s")
 
     # 4. audio on its own
     r = upload(base, "audio", "pig_call.wav", "audio/wav", f"Smoke-Audio-{run}")["result"]
@@ -85,7 +88,7 @@ def main() -> int:
     pen_fuse = f"Smoke-Fuse-{run}"
     _fusion._pen_path(pen_fuse).unlink(missing_ok=True)
     with concurrent.futures.ThreadPoolExecutor(max_workers=2) as ex:
-        fv = ex.submit(upload, base, "video", "pig_clip_10s.mp4", "video/mp4", pen_fuse)
+        fv = ex.submit(upload, base, "video", "pig_clip_25s.mp4", "video/mp4", pen_fuse)
         fa = ex.submit(upload, base, "audio", "pig_call.wav", "audio/wav", pen_fuse)
         fv.result(); fa.result()
     hist = _fusion.load_history(pen_fuse)

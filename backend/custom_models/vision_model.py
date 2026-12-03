@@ -6,10 +6,15 @@ Image uploads get a detection count that feeds the count rule only (one frame ha
 so no behaviour budget and no movement/rest/feeding evaluation).
 Video uploads get the full 7-behaviour activity budget and the movement/rest/count/feeding rules.
 See _fusion.py and _tracker.py for the real simplifications versus farm-monitoring's own pipeline.
+
+Timing: boxes are sampled about every 0.5 REAL seconds (what the behaviour model was trained on).
+The file's frame rate is trusted unless PIGSENSE_SOURCE_FPS is set (see _video_timing).
 """
 from __future__ import annotations
 
 from pathlib import Path
+
+import os
 
 import cv2
 import numpy as np
@@ -18,6 +23,7 @@ import pandas as pd
 from custom_models import _behaviour, _detector, _fusion, _tracker
 
 SAMPLE_HZ = 2.0
+DEFAULT_FPS = 6.04  # the research camera; only used when a file reports no frame rate at all
 MAX_DETECTIONS = 8000
 FRAME_W, FRAME_H = 1280, 720
 GUIDANCE_LABEL = {"movement": "low activity", "rest": "low activity", "feeding": "feeder failure",
@@ -58,34 +64,75 @@ def _analyze_image(path: Path, pen_id: str) -> dict:
                        "baseline_status": result["baseline_status"]}}
 
 
-def _sample_frames(path: Path, target_hz: float):
+def _source_fps_override() -> float | None:
+    raw = os.environ.get("PIGSENSE_SOURCE_FPS", "").strip()
+    if not raw:
+        return None
+    try:
+        value = float(raw)
+    except ValueError:
+        raise ValueError(f"PIGSENSE_SOURCE_FPS must be a number, got {raw!r}") from None
+    if not 0 < value <= 240:
+        raise ValueError(f"PIGSENSE_SOURCE_FPS must be between 0 and 240, got {raw!r}")
+    return value
+
+
+def _video_timing(path: Path) -> tuple[float, str, float]:
+    """(fps used for real time, where it came from, fps the file reports).
+
+    The behaviour model was trained on boxes 0.5 s apart in REAL time, and speed is pixels per
+    real second. The Edinburgh dataset files claim 30 fps but were captured at about 6.04 fps, so
+    trusting the file spaces samples 5x too far apart and inflates speed. A camera that writes its
+    true frame rate needs nothing; mislabelled footage needs PIGSENSE_SOURCE_FPS (6.04 for that
+    dataset).
+    """
     cap = cv2.VideoCapture(str(path))
-    fps = cap.get(cv2.CAP_PROP_FPS) or 6.04
+    file_fps = float(cap.get(cv2.CAP_PROP_FPS) or 0.0)
+    cap.release()
+    override = _source_fps_override()
+    if override:
+        return override, "override (PIGSENSE_SOURCE_FPS)", file_fps
+    if file_fps > 0:
+        return file_fps, "file", file_fps
+    return DEFAULT_FPS, f"assumed {DEFAULT_FPS} (file reports no frame rate)", file_fps
+
+
+def _sample_frames(path: Path, target_hz: float, fps: float, file_fps: float):
+    """Yield (real seconds, playback seconds, frame) about target_hz times per real second.
+
+    Real seconds (idx / fps) feed speed and the behaviour features. Playback seconds
+    (idx / file_fps) are what a browser's video.currentTime shows, so the UI overlay stays in
+    sync even when fps is overridden.
+    """
+    cap = cv2.VideoCapture(str(path))
     step = max(1, round(fps / target_hz))
+    play_fps = file_fps if file_fps > 0 else fps
     idx = 0
     while True:
         ok, frame = cap.read()
         if not ok:
             break
         if idx % step == 0:
-            yield idx / fps, cv2.resize(frame, (FRAME_W, FRAME_H))
+            yield idx / fps, idx / play_fps, cv2.resize(frame, (FRAME_W, FRAME_H))
         idx += 1
     cap.release()
 
 
 def _analyze_video(path: Path, pen_id: str) -> dict:
+    fps, fps_source, file_fps = _video_timing(path)
+    sample_interval_s = max(1, round(fps / SAMPLE_HZ)) / fps
     tracker = _tracker.GreedyIouTracker()
     rows = []
     frame_count = 0
-    for elapsed_seconds, frame in _sample_frames(path, SAMPLE_HZ):
+    for elapsed_seconds, play_seconds, frame in _sample_frames(path, SAMPLE_HZ, fps, file_fps):
         boxes = _detector.detect(frame)
         frame_count += 1
         if len(boxes) == 0:
             continue
         ids = tracker.update(boxes[:, :4])
         for (x1, y1, x2, y2, score), tid in zip(boxes, ids):
-            rows.append({"frame": frame_count, "elapsed_seconds": elapsed_seconds, "track_id": tid,
-                        "x": x1, "y": y1, "width": x2 - x1, "height": y2 - y1, "score": score})
+            rows.append({"frame": frame_count, "elapsed_seconds": elapsed_seconds, "t_play": play_seconds,
+                        "track_id": tid, "x": x1, "y": y1, "width": x2 - x1, "height": y2 - y1, "score": score})
     if not rows:
         return {"status": "completed", "summary": "No pigs detected in any sampled frame",
                 "detections": [], "events": [], "metrics": {"pig_count": 0, "frames_sampled": frame_count}}
@@ -114,16 +161,16 @@ def _analyze_video(path: Path, pen_id: str) -> dict:
     for tid, g in df.groupby("track_id"):
         counts = g["behaviour"].value_counts()
         tracks.append({"track_id": int(tid), "frames_tracked": int(len(g)),
-                       "first_seen_s": round(float(g["elapsed_seconds"].min()), 1),
-                       "last_seen_s": round(float(g["elapsed_seconds"].max()), 1),
+                       "first_seen_s": round(float(g["t_play"].min()), 1),
+                       "last_seen_s": round(float(g["t_play"].max()), 1),
                        "dominant_behaviour": str(counts.idxmax()), "behaviour_votes": counts.to_dict()})
     tracks.sort(key=lambda t: -t["frames_tracked"])
 
-    # "t" (seconds into the video) and boxes in the 1280x720 space let the UI draw each track
-    # over the playing video. Cap is large enough for a full 5-minute clip at 2 samples/s.
+    # "t" (playback seconds, what video.currentTime shows) and boxes in the 1280x720 space let
+    # the UI draw each track over the playing video. Cap is large enough for a full 5-minute clip at 2 samples/s.
     detections = [{"label": f"pig #{int(r.track_id)}: {r.behaviour}", "confidence": round(float(r.score), 4),
                    "track_id": int(r.track_id), "behaviour": r.behaviour, "frame": int(r.frame),
-                   "t": round(float(r.elapsed_seconds), 2),
+                   "t": round(float(r.t_play), 2),
                    "box": [round(float(r.x), 1), round(float(r.y), 1), round(float(r.x + r.width), 1), round(float(r.y + r.height), 1)]}
                   for r in df.itertuples()][:MAX_DETECTIONS]
     events = _events_for(result["fired"], result["severity"], result["zscores"])
@@ -135,6 +182,8 @@ def _analyze_video(path: Path, pen_id: str) -> dict:
                        f"severity {result['severity']}. {note}",
             "detections": detections, "events": events,
             "metrics": {"pig_count": round(pigs_seen, 2), "motion_px_s": round(motion_px_s, 1),
+                       "source_fps": round(fps, 2), "fps_source": fps_source,
+                       "sample_interval_s": round(sample_interval_s, 2),
                        "budget": {k: round(v, 3) for k, v in budget.items()}, "severity": result["severity"],
                        "fired_rules": [r for r, v in result["fired"].items() if v],
                        "windows_of_history": result["windows_of_history"], "baseline_status": result["baseline_status"],
