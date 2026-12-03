@@ -66,6 +66,12 @@ def save_history(pen_id: str, history: list[dict]) -> None:
     _pen_path(pen_id).write_text(json.dumps(history[-MAX_HISTORY:]))
 
 
+def latest_window(pen_id: str) -> dict | None:
+    """The newest real window for a pen (seeded demo history has negative bucket ids and is skipped)."""
+    real = [w for w in load_history(pen_id) if w.get("bucket", -1) > 0 and "_fired" in w]
+    return real[-1] if real else None
+
+
 def window_bucket(ts: float | None = None) -> int:
     ts = ts if ts is not None else time.time()
     return int(ts // (WINDOW_MINUTES * 60))
@@ -209,6 +215,7 @@ def evaluate(pen_id: str, window: dict) -> dict:
     history[-1]["_raw"] = raw
     history[-1]["_fired"] = fired
     history[-1]["_severity"] = severity
+    history[-1]["_evaluated"] = any(baseline_status.values())
     save_history(pen_id, history)
 
     return {"zscores": {k: v for k, v in z.items() if k.startswith("z_")}, "raw": raw, "fired": fired,

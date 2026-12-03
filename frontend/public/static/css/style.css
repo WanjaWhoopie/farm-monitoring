@@ -90,3 +90,14 @@
 .bar{height:8px;background:#eaf2ed;border-radius:6px;overflow:hidden}.bar i{display:block;height:100%;background:#3aa585;border-radius:6px}
 .track-table{width:100%;border-collapse:collapse;font-size:11px;margin-top:4px}.track-table th{text-align:left;font-size:9px;letter-spacing:.8px;color:#93a49a;padding:6px 4px;border-bottom:1px solid #e5ede8}.track-table td{padding:7px 4px;border-bottom:1px solid #f0f4f0;color:#4d7062}
 .dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:7px;vertical-align:middle}
+
+/* Event summary card (result panel) */
+.summary-card{margin-top:14px;padding:13px;border-radius:10px;background:#f7faf8;border:1px solid #dfeae4}
+.summary-card.sev-2{background:#fff6ec;border-color:#f3d6b4}.summary-card.sev-3{background:#fdf0ee;border-color:#f0c4be}.summary-card.sev-1{background:#fffaf0;border-color:#f1e3bd}
+.summary-head{display:flex;align-items:center;justify-content:space-between;gap:10px}.summary-head h4{font-size:12px;margin:0}
+.chip{font-size:9px;font-weight:850;letter-spacing:.8px;text-transform:uppercase;padding:4px 8px;border-radius:20px;background:#e4f2ea;color:#2a7a5e}
+.chip.sev-1{background:#fbefc9;color:#8a6a1f}.chip.sev-2{background:#fbdcb8;color:#9a5a17}.chip.sev-3{background:#f6c9c3;color:#a3342c}
+.summary-msg{margin:8px 0;padding:10px 12px;background:#fff;border:1px solid #e4eee7;border-radius:8px;font:12px/1.55 ui-monospace,Consolas,monospace;white-space:pre-wrap;color:#2c4a40}
+.summary-meta{font-size:10px;color:#7f978c;line-height:1.6;overflow-wrap:anywhere}.summary-meta code{background:#eef4f0;padding:1px 4px;border-radius:3px;color:#2d7964}
+.summary-card details{margin-top:6px;font-size:10px;color:#7f978c}.summary-json{margin:6px 0 0;max-height:190px;overflow:auto;background:#152c2b;color:#b9f1d6;padding:10px;border-radius:8px;font-size:10px}
+.summary-send{display:flex;flex-direction:column;gap:6px;margin-top:10px}.summary-send .btn{width:100%;justify-content:center}

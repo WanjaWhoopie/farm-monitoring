@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from custom_models import _audio, _fusion
+from custom_models import _audio, _event_record, _fusion
 
 
 def predict(path: Path, media_type: str, pen_id: str = "unknown") -> dict:
@@ -32,6 +32,7 @@ def predict(path: Path, media_type: str, pen_id: str = "unknown") -> dict:
     return {"status": "completed",
             "summary": f"P(negative valence) = {neg:.3f} for this one call. {note}",
             "detections": [], "events": events,
+            "event_summary": _event_record.summary_for_result(pen_id, window, fused),
             "metrics": {"negative_valence": round(neg, 4), "calls_this_upload": 1,
                        "severity": fused["severity"], "fired_rules": [r for r, v in fused["fired"].items() if v],
                        "windows_of_history": fused["windows_of_history"]}}

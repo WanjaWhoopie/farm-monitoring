@@ -165,6 +165,37 @@
     if(m.baseline_status&&!anyBaseline)return `<div class="rule-strip"><strong>Fusion rules: not evaluated yet</strong><span>this pen has no history at this hour, so there is nothing to compare against</span><small>Click "Seed demo baseline for this pen" (or keep uploading for this pen) before expecting a rule to fire.</small></div>`;
     return `<div class="rule-strip sev-${m.severity}"><strong>Fusion rules: ${SEVERITY[m.severity]||m.severity}</strong><span>${fired?`fired: ${fired}`:'no rule fired'}</span>${base?`<small>baseline established (&#10003;) or missing (&#10007;): ${base}</small>`:''}</div>`;
   }
+  let summaryProvider=null;
+  function summaryPanel(es){
+    if(!es||!es.record)return '';
+    const sev=Number(es.severity)||0;
+    return `<div class="summary-card sev-${sev}"><div class="summary-head"><h4>Event summary</h4><span class="chip sev-${sev}">${escapeHtml(es.severity_name)}</span></div>
+    <small class="muted">What would leave the farm for this 5-minute window. Delivery rule: ${escapeHtml(es.delivery)}.</small>
+    <pre class="summary-msg">${escapeHtml(es.message)}</pre>
+    <div class="summary-meta">24-byte record <code>${escapeHtml(es.binary_hex)}</code> &middot; the same data as JSON is ${escapeHtml(es.json_bytes)} bytes</div>
+    <details><summary>Record fields</summary><pre class="summary-json">${escapeHtml(JSON.stringify(es.record,null,1))}</pre></details>
+    <div class="summary-send"><button class="btn btn-outline" type="button" data-send-summary="${escapeHtml(es.pen_id)}">Send latest summary for this pen</button><small class="muted" id="summaryStatus">Checking delivery setting...</small></div></div>`;
+  }
+  async function hydrateSummaryProvider(){
+    const el=$('#summaryStatus');if(!el)return;
+    try{
+      const p=summaryProvider=await request('/api/event-summary/provider');
+      el.textContent=p.sends_real_messages
+        ?`Delivery: ${p.provider}${p.ready?'. Clicking sends a real SMS.':` - not configured (${(p.missing||[]).join(', ')||p.note}).`}`
+        :`Delivery: ${p.note||p.provider}`;
+    }catch{el.textContent='Delivery setting unavailable.';}
+  }
+  $('#resultPanel').addEventListener('click',async e=>{
+    const btn=e.target.closest('[data-send-summary]');if(!btn)return;
+    if(summaryProvider?.sends_real_messages&&summaryProvider.ready&&!window.confirm(`Send a real SMS through ${summaryProvider.provider}?`))return;
+    const status=$('#summaryStatus');btn.disabled=true;
+    try{
+      const r=await request('/api/event-summary/send',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({pen_id:btn.dataset.sendSummary,confirm:true})});
+      const head={submitted:'Submitted',dry_run:'Not sent (dry run)'}[r.status]||'Not sent';
+      status.textContent=`${head}: ${r.message}`;toast(`${head}.`);
+    }catch(err){status.textContent=`Could not send: ${err.message}`;}
+    finally{btn.disabled=false;}
+  });
   function budgetPanel(b){
     if(!b||typeof b!=='object')return '';
     const rows=BUDGET_ORDER.filter(k=>k in b).map(k=>`<div class="bar-row"><span>${escapeHtml(k)}</span><div class="bar"><i style="width:${Math.round(b[k]*100)}%"></i></div><b>${Math.round(b[k]*100)}%</b></div>`).join('');
@@ -201,6 +232,7 @@
     ${output.message?`<p class="result-text">${escapeHtml(output.message)}</p>`:''}
     ${output.status==='not_configured'?'<div class="hint-strip">No prediction was made. Visit <strong>Model connections</strong> for integration steps.</div>':''}
     ${fusionPanel(output.metrics)}
+    ${summaryPanel(output.event_summary)}
     ${metrics.length?`<div class="metric-grid">${metrics.map(([k,v])=>`<div class="metric"><strong>${escapeHtml(v)}</strong><small>${escapeHtml(k.replaceAll('_',' '))}</small></div>`).join('')}</div>`:''}
     ${budgetPanel(output.metrics?.budget)}
     ${tracksPanel(output.metrics?.tracks)}
@@ -208,6 +240,7 @@
     ${events.length?`<div class="detection-list"><h4>Events (${events.length})</h4>${events.slice(0,30).map(e=>`<div class="detection-item"><span>${escapeHtml(e.label||e.type||'Event')}${e.rule?` &middot; ${escapeHtml(e.rule)} rule`:''}</span><b>${typeof e.confidence==='number'?Math.round(e.confidence*100)+'%':''}</b></div>`).join('')}</div>`:''}
     ${analysisId?`<a href="/api/media/${encodeURIComponent(analysisId)}" class="recording-open" target="_blank" rel="noopener">Open saved recording ↗</a>`:''}`;
     $('#resultPanel').classList.remove('hidden');
+    hydrateSummaryProvider();
   }
   function normalizeOutput(r){return (r&&typeof r==='object')?r:{status:'error',summary:'Invalid model response',metrics:{},detections:[],events:[]};}
   $('#seedBaselineBtn').addEventListener('click',async()=>{

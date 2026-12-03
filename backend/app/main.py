@@ -5,11 +5,12 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from app.core.config import FRONTEND, DATA
 from app.core.storage import db_connection, init_db
-from app.api import analysis, monitoring
+from app.api import analysis, monitoring, summary
 
 app = FastAPI(title='PigSense API', version='2.0.0', docs_url='/api/docs', openapi_url='/api/openapi.json')
 app.include_router(analysis.router)
 app.include_router(monitoring.router)
+app.include_router(summary.router)
 
 # Vite's compiled dist is optional. The backend can directly serve frontend/public
 # for a simple Python-only portable launch.

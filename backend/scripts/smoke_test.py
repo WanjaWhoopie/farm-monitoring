@@ -21,7 +21,7 @@ import requests
 BACKEND = Path(__file__).resolve().parent.parent
 ASSETS = BACKEND / "tests" / "assets"
 sys.path.insert(0, str(BACKEND))
-from custom_models import _fusion  # noqa: E402
+from custom_models import _event_record, _fusion  # noqa: E402
 
 results: list[tuple[bool, str, str]] = []
 
@@ -97,6 +97,18 @@ def main() -> int:
           "fusion: simultaneous video + audio land in ONE window with both modalities",
           f"{len(hist)} window(s), keys: pigs_seen={'pigs_seen' in w} behaviour={'eat' in w} audio={'neg_valence' in w}")
 
+    # 5b. the event summary built from that fused window (what would leave the farm)
+    es = requests.get(f"{base}/api/event-summary", params={"pen_id": pen_fuse}, timeout=10).json()
+    check(all(es["modalities"].values()) and es["binary_bytes"] == 24,
+          "summary: the fused window gives one summary with count, activity budget AND audio", json.dumps(es["modalities"]))
+    dec = _event_record.decode_binary(bytes.fromhex(es["binary_hex"]))
+    rec = es["record"]
+    check(dec["pen"] == rec["pen"] and dec["t"] == rec["t"] and dec["severity"] == rec["severity"] and dec["flags"] == rec["flags"]
+          and dec["audio"]["calls"] == rec["audio"]["calls"] and abs(dec["pigs_seen"] - rec["pigs_seen"]) < 0.06,
+          "summary: the 24-byte record decodes back to the same record (CRC checked)", es["binary_hex"])
+    check(es["message"].isascii() and "Pigs seen" in es["message"] and "call(s)" in es["message"] and len(es["message"]) < 320,
+          "summary: the farmer message is short plain text covering video and audio", es["message"].replace("\n", " | "))
+
     # 6. rules: seed a baseline from the app's own endpoint, then watch persistence + the count rule
     pen_rule = f"Smoke-Rules-{run}"
     s = requests.post(f"{base}/api/demo/seed-baseline", json={"pen_id": pen_rule}, timeout=30).json()
@@ -126,6 +138,19 @@ def main() -> int:
     listed = listed.get("alerts", listed) if isinstance(listed, dict) else listed
     check(any(a.get("pen_id") == pen_rule and a.get("kind") == "pig_count" for a in listed),
           "alerts: it appears in the Farmer alerts inbox (/api/alerts)")
+
+    # 7. the last step: the urgent summary, and sending it (only ever a dry run from this test)
+    urgent = requests.get(f"{base}/api/event-summary", params={"pen_id": pen_rule}, timeout=10).json()
+    check(urgent["severity_name"] == "urgent" and urgent["record"]["flags"] == ["count"] and urgent["delivery"] == "send at once"
+          and "fewer pigs seen" in urgent["message"].lower(),
+          "summary: the urgent window's summary carries the count flag and says send at once", urgent["message"].replace("\n", " | "))
+    prov = requests.get(f"{base}/api/event-summary/provider", timeout=10).json()
+    if prov["sends_real_messages"]:
+        check(True, f"send: skipped, a real provider ({prov['provider']}) is configured and this test never sends real messages")
+    else:
+        sent = requests.post(f"{base}/api/event-summary/send", json={"pen_id": pen_rule}, timeout=15).json()
+        check(sent["status"] == "dry_run" and sent["sent"] is False and sent["summary"]["message"] == urgent["message"],
+              "send: dry run builds the exact message and sends nothing", sent["message"][:80])
 
     failed = [n for ok, n, _ in results if not ok]
     print(f"\n{len(results) - len(failed)} of {len(results)} checks passed")

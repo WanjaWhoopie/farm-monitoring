@@ -20,7 +20,7 @@ import cv2
 import numpy as np
 import pandas as pd
 
-from custom_models import _behaviour, _detector, _fusion, _tracker
+from custom_models import _behaviour, _detector, _event_record, _fusion, _tracker
 
 SAMPLE_HZ = 2.0
 DEFAULT_FPS = 6.04  # the research camera; only used when a file reports no frame rate at all
@@ -52,12 +52,13 @@ def _analyze_image(path: Path, pen_id: str) -> dict:
                    "box": [round(float(v), 1) for v in b[:4]]} for b in boxes]
     # One frame has no motion, so only pigs_seen goes into the window: only the count rule
     # can be evaluated from an image (the behaviour rules stay un-evaluated, not guessed).
-    _, result = _fusion.merge_and_evaluate(pen_id, {"pigs_seen": float(len(boxes))})
+    window, result = _fusion.merge_and_evaluate(pen_id, {"pigs_seen": float(len(boxes))})
     events = _events_for(result["fired"], result["severity"], result["zscores"])
     base = "baseline established" if result["baseline_status"]["pigs_seen"] else "no pig-count baseline yet for this pen/hour"
     return {"status": "completed",
             "summary": f"{len(boxes)} pig(s) detected in image (single frame: count rule only). Severity {result['severity']}; {base}.",
             "detections": detections, "events": events,
+            "event_summary": _event_record.summary_for_result(pen_id, window, result),
             "metrics": {"pig_count": len(boxes), "severity": result["severity"],
                        "fired_rules": [r for r, v in result["fired"].items() if v],
                        "windows_of_history": result["windows_of_history"],
@@ -181,6 +182,7 @@ def _analyze_video(path: Path, pen_id: str) -> dict:
             "summary": f"Tracked {len(tracks)} pig(s) across {frame_count} sampled frames; 7-behaviour budget computed; "
                        f"severity {result['severity']}. {note}",
             "detections": detections, "events": events,
+            "event_summary": _event_record.summary_for_result(pen_id, window, result),
             "metrics": {"pig_count": round(pigs_seen, 2), "motion_px_s": round(motion_px_s, 1),
                        "source_fps": round(fps, 2), "fps_source": fps_source,
                        "sample_interval_s": round(sample_interval_s, 2),
