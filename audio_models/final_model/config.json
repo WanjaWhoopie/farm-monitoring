@@ -24,5 +24,14 @@
     "log": "librosa.power_to_db(ref=np.max, top_db=80)",
     "scale": "(x + 40) / 40"
   },
-  "trained_on": "6,150 Soundwel benchmark calls (all folds), seed 0"
+  "trained_on": "6,150 Soundwel benchmark calls (all folds), seed 0",
+  "timing_pi4_edge_impulse": {
+    "target": "Raspberry Pi 4",
+    "profiled_via": "Edge Impulse Studio, Bring Your Own Model, float32 (int8 not profiled; the laptop quantization test in audio_results/ already covers that trade-off)",
+    "cpu_ms_per_call": 104,
+    "gpu_or_accelerator_ms_per_call": 18,
+    "model_size_MB": 15.3,
+    "sanity_check": "Tested in Studio against a real isolation call (ETHZ pig151, a negative-valence context); ran without error and produced plausible logits.",
+    "note": "Roughly 12x slower than the 8.5 ms onnxruntime-on-laptop figure in the README, a plausible slowdown for a weaker ARM core and not flagged as anomalous, unlike the detector's figure."
+  }
 }

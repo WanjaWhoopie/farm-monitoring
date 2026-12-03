@@ -588,13 +588,22 @@ For the Edge Impulse profile (model size, memory and expected latency on a targe
 - Detector. `deploy/detector/pig_yolo11n_640.onnx`, 10.6 MB, with `config.json` beside it
   giving the input shape, the preprocessing, the output layout and the accuracy it reproduces
   (mAP50 0.994, the same as the PyTorch weights). Upload it through "Bring your own model", pick
-  a Linux target such as Raspberry Pi 4 or 5, and record the estimated latency and RAM. Try the
-  INT8 option there as well, since the detector's 8-bit accuracy is the one number we could not
-  measure ourselves.
+  a Linux target such as Raspberry Pi 4 or 5, and record the estimated latency and RAM. Done for
+  Raspberry Pi 4, float32 only: 3,613 ms CPU / 603 ms GPU-or-accelerator, 10.0 MB, ~23.9 MB RAM
+  arena (from the exported C++ library's `model_metadata.h`, since Studio's own page does not show
+  RAM at this tier). This CPU figure is roughly 100x the laptop onnxruntime figure above and is
+  not yet explained; treat it as unconfirmed pending investigation. INT8 was not available for
+  this BYOM upload (no calibration-data step found) and is still untested, as before. The
+  exported deployment package (`deploy/detector/ckadima-project-1-cpp-mcu-v3-fp32-video-08threshold-unquantized.zip`,
+  the C++ inferencing library, kept for reference when wiring up on-device inference) uses a 0.8
+  score threshold, raised from the 0.25 the model was evaluated at, to cut false positives in
+  practice — the published precision/recall/mAP numbers do not reflect this operating point, and
+  real-world accuracy at 0.8 is unmeasured.
 - Audio model. `audio_models/final_model/effnet_b0_valence_fp32.onnx`, 16 MB, with its
   preprocessing in the `config.json` next to it. Input 1 x 1 x 64 x 101 named `mel`, output two
   logits named `logits`. Apply softmax, index 1 is negative valence. Profile the 32-bit file only. Our own INT8 test lost 0.15 of macro-F1 (see Audio
-  branch).
+  branch). Done: Raspberry Pi 4, float32, 104 ms CPU / 18 ms GPU-or-accelerator, 15.3 MB.
+  Sanity-checked in Studio against a real isolation call, ran cleanly.
 - What to write down from each profile. Target, RAM, flash, estimated ms per inference, and
   whether INT8 was offered. Those numbers replace the laptop timings in this README and go in the
   paper's deployability table.
@@ -617,9 +626,11 @@ with flags and severity, and checks `rules.json` against the sweep's operating p
 should print 4 of 4 checks passed. Run on 28 November 2026: all four pass, the hand-decoded
 boxes match the ultralytics decoder exactly and all eight pigs in the test frame.
 
-Untested on hardware, to be listed as limitations in the paper. Detector INT8 accuracy and speed,
-latency and power on a single-board computer, solar uptime for the three kit sizes, and SMS
-delivery latency on a real network.
+Untested on hardware, to be listed as limitations in the paper. Detector INT8 accuracy and speed
+(Edge Impulse did not offer INT8 for this model), power draw on a single-board computer, solar
+uptime for the three kit sizes, and SMS delivery latency on a real network. Float32 latency on a
+Raspberry Pi 4 is now measured for both models via Edge Impulse, though the detector's figure
+(3,613 ms CPU) is about 100x the laptop onnxruntime measurement and is flagged, not yet confirmed.
 
 ## What is next
 
@@ -628,8 +639,9 @@ The instructor's evaluation of 23 November and our point-by-point response are i
 
 1. Decide which fusion rules go in the paper table. Four (movement, call, combined, count) or all
    six. The script evaluates all six either way.
-2. Edge Impulse profiles for both ONNX models (see Handover). These replace the Raspberry Pi
-   measurements and give the detector's 8-bit numbers.
+2. Edge Impulse profiling done for both models (float32, Raspberry Pi 4; see Handover). Still
+   open: explain the detector's unexpectedly high CPU latency, and find a path to the detector's
+   INT8 numbers (not offered by this BYOM upload).
 3. Systems track on the laptop. Delivery under emulated 2G and 4G links, SMS fallback latency,
    solar uptime for three kit sizes.
 4. Fewer identity switches (tune the tracker, or use the fact that the pen always holds eight
