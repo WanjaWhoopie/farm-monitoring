@@ -19,7 +19,7 @@ def test_modular_frontend_assets_are_served():
 def test_no_scripted_demo_or_generated_imagery_in_the_app():
     index = (FRONTEND / 'index.html').read_text(encoding='utf-8')
     scripts = [(FRONTEND / f'public/static/js/{n}.js').read_text(encoding='utf-8') for n in ('app', 'monitoring')]
-    for gone in ('demoFootage', 'SCRIPTED', 'page-demo', 'page-live', 'demo-fallback', 'real-pigs', 'drawPig(', 'demoCanvas'):
+    for gone in ('demoFootage', 'SCRIPTED', 'page-demo', 'demo-fallback', 'real-pigs', 'drawPig(', 'demoCanvas'):
         assert gone not in index and not any(gone in s for s in scripts), gone
     assert not (FRONTEND / 'public/static/media/demo-fallback.jpg').exists()
 
@@ -31,3 +31,13 @@ def test_camera_and_microphone_recording_use_the_upload_path():
     assert 'id="camBtn"' in index and 'id="recordBtn"' in index
     assert "selectFile(file)" in app_js and "/api/analyze" in app_js
     assert "noiseSuppression:false" in app_js   # animal sounds must not be filtered like a voice
+
+
+def test_live_page_is_kept_and_records_clips_for_the_upload_analysis():
+    """Real-time monitoring: the camera is recorded in clips and each clip goes through /api/analyze (the upload path)."""
+    index = (FRONTEND / 'index.html').read_text(encoding='utf-8')
+    monitoring = (FRONTEND / 'public/static/js/monitoring.js').read_text(encoding='utf-8')
+    app_js = (FRONTEND / 'public/static/js/app.js').read_text(encoding='utf-8')
+    assert 'id="page-live"' in index and 'data-page="live"' in index and 'id="liveClipLen"' in index
+    assert "inferenceFile(file,'video')" in monitoring and "/api/analyze" in monitoring
+    assert 'window.PigSenseUI' in app_js            # same tracking / budget / summary panels as AI Analysis

@@ -180,21 +180,23 @@
     <pre class="summary-msg">${escapeHtml(es.message)}</pre>
     <div class="summary-meta">24-byte record <code>${escapeHtml(es.binary_hex)}</code> &middot; the same data as JSON is ${escapeHtml(es.json_bytes)} bytes</div>
     <details><summary>Record fields</summary><pre class="summary-json">${escapeHtml(JSON.stringify(es.record,null,1))}</pre></details>
-    <div class="summary-send"><button class="btn btn-outline" type="button" data-send-summary="${escapeHtml(es.pen_id)}">Send latest summary for this pen</button><small class="muted" id="summaryStatus">Checking delivery setting...</small></div></div>`;
+    <div class="summary-send"><button class="btn btn-outline" type="button" data-send-summary="${escapeHtml(es.pen_id)}">Send latest summary for this pen</button><small class="muted summary-status">Checking delivery setting...</small></div></div>`;
   }
   async function hydrateSummaryProvider(){
-    const el=$('#summaryStatus');if(!el)return;
+    const els=$$('.summary-status');if(!els.length)return;
+    let text;
     try{
       const p=summaryProvider=await request('/api/event-summary/provider');
-      el.textContent=p.sends_real_messages
+      text=p.sends_real_messages
         ?`Delivery: ${p.provider}${p.ready?'. Clicking sends a real SMS.':` - not configured (${(p.missing||[]).join(', ')||p.note}).`}`
         :`Delivery: ${p.note||p.provider}`;
-    }catch{el.textContent='Delivery setting unavailable.';}
+    }catch{text='Delivery setting unavailable.';}
+    els.forEach(el=>{el.textContent=text;});
   }
-  $('#resultPanel').addEventListener('click',async e=>{
+  document.addEventListener('click',async e=>{   // the Send button appears on AI Analysis and on the Live page
     const btn=e.target.closest('[data-send-summary]');if(!btn)return;
     if(summaryProvider?.sends_real_messages&&summaryProvider.ready&&!window.confirm(`Send a real SMS through ${summaryProvider.provider}?`))return;
-    const status=$('#summaryStatus');btn.disabled=true;
+    const status=btn.closest('.summary-card').querySelector('.summary-status');btn.disabled=true;
     try{
       const r=await request('/api/event-summary/send',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({pen_id:btn.dataset.sendSummary,confirm:true})});
       const head={submitted:'Submitted',dry_run:'Not sent (dry run)'}[r.status]||'Not sent';
@@ -405,5 +407,7 @@
     const anchor=$('#resultPanel .rule-strip')||$('#resultPanel .summary-card');
     if(anchor)anchor.insertAdjacentHTML('beforebegin',strip);else $('#resultPanel').insertAdjacentHTML('beforeend',strip);
   }
+  // The Live page (monitoring.js) draws its results with the same panels as AI Analysis.
+  window.PigSenseUI={fusionPanel,summaryPanel,budgetPanel,tracksPanel,attachTrackOverlay,hydrateSummaryProvider};
   loadStatus();loadOverview();
 })();

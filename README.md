@@ -18,14 +18,14 @@ PigSense_Modular_v2/
 │   ├── index.html                   # standalone browser UI
 │   ├── public/static/css/style.css  # styling
 │   ├── public/static/js/app.js      # analysis, history, navigation
-│   ├── public/static/js/monitoring.js # Farmer alerts UI
+│   ├── public/static/js/monitoring.js # Live monitoring and Farmer alerts UI
 │   ├── public/static/media/        # optional cached genuine footage, fallback
 │   ├── package.json                # optional Vite development tooling
 │   └── vite.config.js              # proxies /api to FastAPI
 ├── backend/
 │   ├── app/main.py                 # FastAPI app wiring only
 │   ├── app/api/analysis.py         # uploads, inference, history, export
-│   ├── app/api/monitoring.py       # alert, messaging, IP-camera endpoints (the UI no longer uses the cameras)
+│   ├── app/api/monitoring.py       # alert, messaging, IP-camera endpoints
 │   ├── app/core/config.py          # environment paths and limits
 │   ├── app/core/storage.py         # SQLite persistence
 │   ├── app/services/inference.py   # model execution boundary
@@ -48,7 +48,7 @@ Open http://127.0.0.1:5173 . Vite proxies `/api` to backend, and the frontend ca
 
 ## Recording from a camera or microphone
 
-In **AI Analysis**, the Video tab has *Record from your camera* (optionally with sound) and the Audio tab has *Record from your microphone*. A recording becomes a file and goes through exactly the same analysis as an upload (tracking, activity budget, fusion rules, event summary). Browser recordings need `localhost` or HTTPS, and FFmpeg on the PATH so the sound can be decoded. There is no scripted demo data in the app; see `docs/TESTING_GUIDE.md`.
+In **AI Analysis**, the Video tab has *Record from your camera* (optionally with sound) and the Audio tab has *Record from your microphone*. A recording becomes a file and goes through exactly the same analysis as an upload (tracking, activity budget, fusion rules, event summary). Browser recordings need `localhost` or HTTPS, and FFmpeg on the PATH so the sound can be decoded. The **Live cameras & audio** page does the same continuously: it records the live camera in back-to-back clips and sends each through the upload analysis. There is no scripted demo data in the app; see `docs/TESTING_GUIDE.md`.
 
 ## Model connection
 

@@ -5,7 +5,7 @@ This is an independent browser UI. No AI models or notification credentials live
 - Entry: `index.html`
 - Global layout and responsive design: `public/static/css/style.css`
 - Navigation, uploads, history, result rendering: `public/static/js/app.js`
-- Farmer alerts: `public/static/js/monitoring.js`
+- Live camera / microphone monitoring and Farmer alerts: `public/static/js/monitoring.js`
 - Static media and licensing: `public/static/media/README.md`
 
 ## Run the frontend for development
@@ -23,4 +23,4 @@ Open `http://127.0.0.1:5173`. Vite proxies `/api` requests to the separately run
 
 ## Recording from a camera or microphone
 
-AI Analysis records from the camera (Video tab) or microphone (Audio tab) and sends the recording through the same path as an upload. There is no scripted demo data.
+AI Analysis records from the camera (Video tab) or microphone (Audio tab) and sends the recording through the same path as an upload. The Live page records the camera in clips the same way. There is no scripted demo data.

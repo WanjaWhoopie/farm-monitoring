@@ -183,6 +183,27 @@ What to know before relying on it:
 - Tested here with the browser's own recorder fed from the real footage and a real call (camera and microphone permission is
   blocked in the tool's browser pane), not with physical camera hardware. Do one run on your own machine before the demo.
 
+### J. Live monitoring (real time, not an upload)
+The **Live cameras & audio** page watches a camera continuously. It is the real-time counterpart of section B: while the
+camera shows the live picture, it records back-to-back clips (10, 15, 30 or 60 s; default 15 s) and sends each finished clip
+through exactly the same analysis as an upload, so every clip yields the tracking overlay, tracked pigs, activity budget,
+fusion-rule status and Event summary (with the same dry-run **Send** button).
+
+1. Open **Live cameras & audio**, choose the **Camera source** (the computer or USB camera, or a saved IP camera) and the
+   **Pen/location**, then **Start camera**. Allow camera access when asked.
+2. Leave **Keep analysing the camera in clips of ...** ticked. The tag on the picture counts the clip being recorded
+   ("RECORDING CLIP 0:07 / 0:15"). When a clip ends the next starts at once and the finished one is analysed alongside it.
+   If analysis is slower than the clip length, only the newest waiting clip is kept (the panel says how many were skipped).
+3. The right-hand panel shows the latest analysed clip. Press play on it to see each pig's box, track id and behaviour.
+   **Record & analyse a clip now** ends the current clip early; **Count pigs in one frame now** is the quick still-frame check.
+4. **Start microphone** records 7-second sounds and scores each as one call on the same pen. A sound and a clip close in time
+   fuse into one window; the Event summary then reads, for example, "Activity ... 1 call(s), 76% negative".
+5. The picture is real time but the result is not: expect roughly the clip length plus 5 to 10 s of analysis before the panel
+   updates. There are no live boxes drawn on the moving picture itself (boxes appear when you play the analysed clip).
+
+Same cautions as I (FFmpeg for sound, screen-filmed footage is degraded, a re-recorded sound scores differently from the file).
+Camera and microphone stop when the browser tab is hidden, by design, so keep the tab in front while monitoring.
+
 ## 3. Resetting
 
 - One pen: delete `backend\data\pen_windows\<pen name with spaces as _>.json`, or click **Seed demo baseline** again
@@ -226,7 +247,7 @@ What to know before relying on it:
 4. **Fusion**: show the single stored window with both modalities (D).
 5. **Rules**: seed, upload normal, upload the 2-pig image twice, show the urgent alert (E).
 6. **Summary and send**: show the Event summary card (message + 24-byte record), click Send (dry run, or a real SMS if httpSMS is set up) (F).
-7. Optional: record the same footage from a screen through the camera (I) and show it gives the same panels.
+7. Optional: open Live cameras & audio, point the camera at a screen playing pig footage, and show the same panels arriving clip by clip (J).
 8. Finish on the limits table: what is wired and tested versus what needs one more component.
 
 ## 7. The app map: what is used and what was removed
@@ -234,13 +255,14 @@ What to know before relying on it:
 | Page | What it is for |
 | --- | --- |
 | **Overview** | Upload counts, recent activity, whether the vision and audio adapters are ready; shortcuts to AI Analysis and Farmer alerts |
-| **AI Analysis** | The main page. Image / video / audio upload or **camera / microphone recording**, **Frame rate** control (video files), pen label, **Seed demo baseline**, and the results: tracking overlay, tracked pigs, pen budget, fusion-rule status, **Event summary and Send** |
+| **AI Analysis** | The main page. Image / video / audio upload or one-off **camera / microphone recording**, **Frame rate** control (video files), pen label, **Seed demo baseline**, and the results: tracking overlay, tracked pigs, pen budget, fusion-rule status, **Event summary and Send** |
 | **History** | Reopen any past result, including its overlay and summary |
 | **Farmer alerts** | The alert inbox (where the urgent "fewer pigs" alert lands), message preview, email / Twilio connection status |
+| **Live cameras & audio** | Real-time monitoring: live camera (computer, USB or saved IP camera) recorded in continuous clips, each analysed like an upload, plus the microphone on the same pen (section J) |
 | **Model connections** | Status cards showing whether each adapter is ready, plus the "do not expose this publicly" note |
 
 Removed from the app (still in the git history if ever wanted): the **Live farm demo** page (scripted scenarios over
-documentary footage, with simulated analytics), the **Live cameras & audio** page (it sent a still frame every 8 s, so it never got
-tracking, a budget or fusion; camera recording now lives in AI Analysis), the AI-generated fallback image, and the demo-footage
-downloader. The one synthetic thing left is **Seed demo baseline**: it writes a week of normal history for a pen so the rules have
+documentary footage, with simulated analytics), the AI-generated fallback image, and the demo-footage downloader. The **Live
+cameras & audio** page stays; it used to send one still frame every 8 s (so no tracking, budget or fusion) and now records clips
+that go through the upload analysis (section J). The one synthetic thing left is **Seed demo baseline**: it writes a week of normal history for a pen so the rules have
 something to compare with. It never makes a rule fire; real rules fire only on what a recording looks like against it.
