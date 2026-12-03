@@ -71,14 +71,18 @@ def load_ultralytics_model(checkpoint: str):
 
 
 
-def run_inference(path: Path, media_type: str) -> dict[str, Any]:
+def run_inference(path: Path, media_type: str, pen_id: str = "unknown") -> dict[str, Any]:
     family = "audio" if media_type == "audio" else "vision"
     module_name = adapter_for(family)
     if module_name:
         module = importlib.import_module(module_name)
         if not callable(getattr(module, "predict", None)):
             raise ValueError(f"{module_name} needs predict(path, media_type)")
-        return normalize_result(module.predict(path, media_type))
+        try:
+            result = module.predict(path, media_type, pen_id)
+        except TypeError:
+            result = module.predict(path, media_type)  # adapter not yet updated for pen_id
+        return normalize_result(result)
     if media_type == "image" and model_state("vision")["status"] == "ready":
         model = load_ultralytics_model(str(resolve_model_path()))
         predictions = model.predict(source=str(path), conf=0.30, verbose=False)

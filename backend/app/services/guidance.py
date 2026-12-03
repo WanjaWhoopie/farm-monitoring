@@ -41,6 +41,20 @@ GUIDANCE = {
                     "Ensure access to cool, clean drinking water.",
                     "Contact a veterinarian promptly if pigs show severe distress or breathing difficulty."],
     },
+    "pig_count": {
+        "level": "urgent", "title": "Fewer pigs seen than expected",
+        "reason": "The vision model is seeing fewer pigs than its learned baseline for this pen and hour.",
+        "actions": ["Check the camera feed is working and not obstructed.",
+                    "Do a physical headcount of the pen.",
+                    "If a pig is missing, search the area immediately."],
+    },
+    "feeder_check": {
+        "level": "inspect", "title": "Feeding activity below expected during a feeding period",
+        "reason": "The vision model reports less eating than its baseline during a usual feeding hour.",
+        "actions": ["Check the feeder is dispensing and not jammed or empty.",
+                    "Confirm feed delivery timing has not shifted.",
+                    "Review again at the next feeding period before escalating."],
+    },
 }
 
 
@@ -69,6 +83,8 @@ def guidance_for(result: dict, media_type: str) -> dict:
         ("heat", ("heat stress", "overheat", "pant", "thermal")),
         ("crowding", ("crowd", "cluster", "huddle")),
         ("inactive", ("inactive", "letharg", "low activity", "immobil")),
+        ("pig_count", ("fewer pigs", "pig count", "missing pig", "camera fault")),
+        ("feeder_check", ("feeder", "feeding anomaly", "feeder failure")),
     ]:
         if any(t in text for t in terms):
             return {**GUIDANCE[kind], "kind": kind, "provenance": "model", "requires_confirmation": True}

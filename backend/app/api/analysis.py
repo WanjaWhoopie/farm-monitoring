@@ -114,7 +114,7 @@ async def analyze(background_tasks: BackgroundTasks, file: UploadFile = File(...
             raise HTTPException(400, "Uploaded file is empty")
         # A bad or unavailable model does not make you lose the recording.
         try:
-            output = await run_in_threadpool(run_inference, target, media_type)
+            output = await run_in_threadpool(run_inference, target, media_type, pen_id)
         except Exception as exc:
             output = normalize_result({"status": "error", "summary": "AI inference failed",
                                        "message": f"{type(exc).__name__}: {exc}"[:500]})

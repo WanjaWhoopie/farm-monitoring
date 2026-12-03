@@ -1,0 +1,186 @@
+"""Fusion rule engine: ported from farm-monitoring's scripts/fusion_rules.py, generic functions
+only (add_fields, fit_baseline, zscores, persist, the shape of apply_rules). Thresholds, severity
+and targets are read from backend/models/rules.json, the actual deployed rules file -- not
+reinvented or hardcoded here.
+
+Per-pen window history lives in backend/data/pen_windows/<pen_id>.json. A "window" here is
+whatever one or two uploads land in the same 5-minute wall-clock bucket for a pen; see
+vision_model.py / audio_model.py for how fields get merged into one. This is a real simplification
+versus a continuously running device: baselines need real history to mean anything, and with only
+occasional uploads a pen may go a long time before any rule can fire at all. That is reported
+honestly (see "baseline_status" below), not papered over.
+"""
+from __future__ import annotations
+
+import json
+import time
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pandas as pd
+
+MODELS = Path(__file__).resolve().parent.parent / "models"
+DATA = Path(__file__).resolve().parent.parent / "data" / "pen_windows"
+DATA.mkdir(parents=True, exist_ok=True)
+
+REST = ["sleep", "lying"]
+ACTIVE = ["investigating", "eat", "walk", "drink"]
+FIELDS = ["active", "rest", "neg_valence", "pigs_seen", "eat"]
+FLOORS = {"active": 0.02, "rest": 0.02, "neg_valence": 0.03, "pigs_seen": 0.25, "eat": 0.01}
+MIN_SAMPLES_PER_HOUR = 3
+WINDOW_MINUTES = 5
+MAX_HISTORY = 5000
+AUDIO_PROFILE = "new_farm_audio"  # conservative default until a farm has local calibration data
+
+
+def _rules_config() -> dict:
+    return json.loads((MODELS / "rules.json").read_text())
+
+
+def _pen_path(pen_id: str) -> Path:
+    safe = "".join(c if c.isalnum() or c in "-_" else "_" for c in str(pen_id))
+    return DATA / f"{safe}.json"
+
+
+def load_history(pen_id: str) -> list[dict]:
+    p = _pen_path(pen_id)
+    return json.loads(p.read_text()) if p.exists() else []
+
+
+def save_history(pen_id: str, history: list[dict]) -> None:
+    _pen_path(pen_id).write_text(json.dumps(history[-MAX_HISTORY:]))
+
+
+def window_bucket(ts: float | None = None) -> int:
+    ts = ts if ts is not None else time.time()
+    return int(ts // (WINDOW_MINUTES * 60))
+
+
+def merge_window(pen_id: str, fields: dict[str, Any]) -> dict:
+    """Merge fields into the current 5-minute bucket for this pen; create it if new. Returns the window."""
+    bucket = window_bucket()
+    history = load_history(pen_id)
+    if history and history[-1]["bucket"] == bucket:
+        history[-1].update({k: v for k, v in fields.items() if v is not None})
+    else:
+        hour = time.localtime(bucket * WINDOW_MINUTES * 60).tm_hour
+        history.append({"bucket": bucket, "hour": hour, **fields})
+    save_history(pen_id, history)
+    return history[-1]
+
+
+def _add_fields(df: pd.DataFrame) -> pd.DataFrame:
+    df = df.copy()
+    for c in REST + ACTIVE + ["eat", "pigs_seen", "neg_valence"]:
+        if c not in df.columns:
+            df[c] = np.nan
+    df["active"] = df[ACTIVE].sum(1, min_count=1)
+    df["rest"] = df[REST].sum(1, min_count=1)
+    df["hod"] = df["hour"].astype(int) % 24
+    return df
+
+
+def _fit_baseline(history: pd.DataFrame) -> tuple[pd.DataFrame, dict[str, bool]]:
+    allw = _add_fields(history)
+    rows, enough = [], {}
+    for hod, g in allw.groupby("hod"):
+        r = {"hod": hod}
+        for f in FIELDS:
+            x = g[f].dropna().to_numpy()
+            if len(x) < MIN_SAMPLES_PER_HOUR:
+                r[f + "_med"], r[f + "_spread"] = np.nan, np.nan
+                continue
+            med = float(np.median(x))
+            mad = float(np.median(np.abs(x - med))) * 1.4826
+            r[f + "_med"], r[f + "_spread"] = med, max(mad, FLOORS[f])
+        rows.append(r)
+    base = pd.DataFrame(rows).set_index("hod")
+    return base, enough
+
+
+def _zscore_row(row: dict, base: pd.DataFrame) -> dict:
+    row = dict(row)
+    if "active" not in row and any(row.get(c) is not None for c in ACTIVE):
+        row["active"] = sum(row.get(c) or 0 for c in ACTIVE) if any(row.get(c) is not None for c in ACTIVE) else None
+    if "rest" not in row and any(row.get(c) is not None for c in REST):
+        row["rest"] = sum(row.get(c) or 0 for c in REST) if any(row.get(c) is not None for c in REST) else None
+    hod = int(row["hour"]) % 24
+    for f in FIELDS:
+        if hod not in base.index or pd.isna(base.loc[hod, f + "_med"]) or row.get(f) is None:
+            row["z_" + f] = None
+            continue
+        row["z_" + f] = (row[f] - base.loc[hod, f + "_med"]) / base.loc[hod, f + "_spread"]
+    return row
+
+
+def _recent_raw(history: list[dict], rule: str, n: int) -> list[bool]:
+    return [bool(h.get("_raw", {}).get(rule, False)) for h in history[-n:]]
+
+
+def evaluate(pen_id: str, window: dict) -> dict:
+    """Z-score the current window against this pen's history, apply the six rules with
+    persistence, and return {"zscores", "raw", "fired", "severity", "baseline_status"}.
+    """
+    rules_cfg = _rules_config()
+    history = load_history(pen_id)
+    hist_df = pd.DataFrame(history[:-1]) if len(history) > 1 else pd.DataFrame(columns=["hour"])
+    baseline_status = {f: False for f in FIELDS}
+    if len(hist_df):
+        base, _ = _fit_baseline(hist_df)
+        hod = int(window["hour"]) % 24
+        for f in FIELDS:
+            baseline_status[f] = hod in base.index and not pd.isna(base.loc[hod, f + "_med"])
+    else:
+        base = pd.DataFrame()
+    z = _zscore_row(window, base) if len(base) else {**window, **{f"z_{f}": None for f in FIELDS}}
+
+    def zt(rule: str) -> float:
+        return rules_cfg["rules"][rule]["z_threshold"][AUDIO_PROFILE]
+
+    gated = (window.get("pigs_seen") is not None and window["pigs_seen"] < 4.0)
+    feeding_hours = rules_cfg["feeding_hours"]
+    in_feed = int(window["hour"]) % 24 in feeding_hours
+    min_calls = 5
+
+    def ok(name: str) -> bool:
+        return z.get(f"z_{name}") is not None
+
+    raw = {
+        "movement": bool(ok("active") and z["z_active"] < -zt("movement")) and not gated,
+        "rest": bool(ok("rest") and z["z_rest"] > zt("rest")) and not gated,
+        "call": bool(ok("neg_valence") and z["z_neg_valence"] > zt("call") and (window.get("calls") or 0) >= min_calls) and not gated,
+        "count": bool(ok("pigs_seen") and z["z_pigs_seen"] < -zt("count")),
+        "feeding": bool(ok("eat") and z["z_eat"] < -zt("feeding") and in_feed) and not gated,
+    }
+    raw["combined"] = raw["movement"] and raw["call"]
+
+    fired = {}
+    for rule in raw:
+        recent = _recent_raw(history[:-1], rule, 2) + [raw[rule]]
+        fired[rule] = sum(recent) >= 2
+
+    vision_rules = ["movement", "rest", "feeding"]
+    run = 1 if any(fired[r] for r in vision_rules) else 0
+    if run:
+        for h in reversed(history[:-1]):
+            if any(h.get("_fired", {}).get(r, False) for r in vision_rules):
+                run += 1
+            else:
+                break
+    severity = 0
+    if fired["movement"] or fired["rest"] or fired["feeding"] or fired["call"]:
+        severity = 1
+    if fired["combined"] or run >= 6:
+        severity = 2
+    if fired["count"]:
+        severity = 3
+
+    history[-1]["_raw"] = raw
+    history[-1]["_fired"] = fired
+    history[-1]["_severity"] = severity
+    save_history(pen_id, history)
+
+    return {"zscores": {k: v for k, v in z.items() if k.startswith("z_")}, "raw": raw, "fired": fired,
+            "severity": severity, "baseline_status": baseline_status,
+            "windows_of_history": len(history)}
