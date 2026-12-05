@@ -7,6 +7,7 @@ detect, since the behaviour model's feature formulas assume that frame size.
 from __future__ import annotations
 
 import json
+import os
 from functools import lru_cache
 from pathlib import Path
 
@@ -56,8 +57,23 @@ def _session_and_config() -> tuple[ort.InferenceSession, dict]:
     return sess, cfg
 
 
-def detect(frame_bgr: np.ndarray, conf: float = 0.25, iou_thr: float = 0.7) -> np.ndarray:
+def default_conf() -> float:
+    """Score threshold: 0.25 (the validated value) unless PIGSENSE_DETECTOR_CONF is set, e.g. 0.8 as in the Edge Impulse export."""
+    raw = os.environ.get("PIGSENSE_DETECTOR_CONF", "").strip()
+    if not raw:
+        return 0.25
+    try:
+        value = float(raw)
+    except ValueError:
+        raise ValueError(f"PIGSENSE_DETECTOR_CONF must be a number, got {raw!r}") from None
+    if not 0 < value < 1:
+        raise ValueError(f"PIGSENSE_DETECTOR_CONF must be between 0 and 1, got {value!r}")
+    return value
+
+
+def detect(frame_bgr: np.ndarray, conf: float | None = None, iou_thr: float = 0.7) -> np.ndarray:
     """Boxes (x1, y1, x2, y2, score) in frame_bgr's own pixel space. Empty (0, 5) array if none."""
+    conf = default_conf() if conf is None else conf
     sess, cfg = _session_and_config()
     size = cfg["input"]["shape"][2]
     img, r, (dx, dy) = letterbox(frame_bgr, size)
