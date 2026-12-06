@@ -1,4 +1,11 @@
-"""Analysis, history, media and runtime state API routes."""
+"""Routes for uploading a recording, running the models on it and reading the results back.
+
+* `POST /api/analyze` is the main route: it saves the upload, runs the vision or audio model, stores
+  the result in the database and raises an alert if the rules fired.
+* `GET /api/history`, `/api/summary`, `/api/media/{id}` and `/api/export.csv` read what was stored.
+* `DELETE /api/history/{id}` removes a recording and its file.
+* `GET /api/status` says whether each model is ready.
+"""
 from __future__ import annotations
 import csv
 import io
@@ -18,12 +25,14 @@ from app.services.inference import model_state, run_inference
 from app.api import monitoring
 router = APIRouter()
 def utc_now():
+    """Returns the current time in UTC as an ISO text such as "2026-12-05T10:15:00+00:00"."""
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
 
 @router.get("/api/status")
 def status():
+    """Reports the app version, whether the vision and audio models are ready, and the upload limits."""
     return {
         "app": "PigSense Modular", "version": "2.0", "mode": "local",
         "vision": model_state("vision"), "audio": model_state("audio"),
@@ -35,6 +44,12 @@ def status():
 
 @router.get("/api/summary")
 def summary():
+    """Returns the counts and the six newest analyses shown on the Overview page.
+
+    Returns:
+        A dict with `counts` (total, completed, images, audio and videos) and `recent` (the newest
+        analyses, newest first).
+    """
     with db_connection() as conn:
         totals = conn.execute("""SELECT COUNT(*) as total,
                 SUM(CASE WHEN status='completed' THEN 1 ELSE 0 END) as completed,
@@ -50,6 +65,14 @@ def summary():
 
 
 def serialize_row(row: sqlite3.Row) -> dict[str, Any]:
+    """Converts a database row into a dict, unpacking the stored result text into real data.
+
+    Args:
+        row: A row from the `analyses` table.
+
+    Returns:
+        The row as a dict, with `result_json` replaced by a parsed `result` entry.
+    """
     obj = dict(row)
     obj["result"] = json.loads(obj.pop("result_json"))
     return obj
@@ -58,6 +81,18 @@ def serialize_row(row: sqlite3.Row) -> dict[str, Any]:
 
 @router.get("/api/history")
 def history(limit: int = 100, media_type: str | None = None):
+    """Lists saved analyses, newest first.
+
+    Args:
+        limit: How many to return, from 1 to 250.
+        media_type: Only return this kind ("image", "video" or "audio"); all kinds if omitted.
+
+    Returns:
+        A list of analysis dicts (see `serialize_row`).
+
+    Raises:
+        HTTPException: 400 if `media_type` is not a known kind.
+    """
     limit = min(max(limit, 1), 250)
     if media_type and media_type not in SUPPORTED:
         raise HTTPException(400, "Invalid media_type")
@@ -76,6 +111,17 @@ def history(limit: int = 100, media_type: str | None = None):
 
 @router.get("/api/media/{analysis_id}")
 def media(analysis_id: uuid.UUID):
+    """Sends back the original file of a saved analysis so the browser can display it.
+
+    Args:
+        analysis_id: Id of the analysis.
+
+    Returns:
+        The stored file, shown inline.
+
+    Raises:
+        HTTPException: 404 if the analysis or its file does not exist.
+    """
     with db_connection() as conn:
         record = conn.execute("SELECT stored_name,original_name FROM analyses WHERE id=?", (str(analysis_id),)).fetchone()
     if not record:
@@ -91,6 +137,29 @@ def media(analysis_id: uuid.UUID):
 @router.post("/api/analyze", status_code=201)
 async def analyze(background_tasks: BackgroundTasks, file: UploadFile = File(...), media_type: str = Form(...), pen_id: str = Form("Pen 01"),
                   source_fps: str = Form("")):
+    """Saves an uploaded recording, analyses it and stores the result.
+
+    The file is checked (type, size, not empty), written to the uploads folder and passed to the
+    models in a worker thread. If the model fails, the recording is still saved and the error is
+    stored as the result, so an upload is never lost. The farmer guidance for the result is worked
+    out, and an alert is registered when the rules found something. If anything unexpected goes
+    wrong, the saved file is removed again.
+
+    Args:
+        background_tasks: Lets the route send an alert notification after the response is returned.
+        file: The uploaded image, video or sound file.
+        media_type: "image", "video" or "audio".
+        pen_id: Name of the pen the recording came from (1 to 80 characters).
+        source_fps: Frame rate of a video in real time, as text. Empty means use the file's own.
+
+    Returns:
+        A dict with the `result` of the models, the farmer `assessment`, any `alert`, and the
+        identifiers of the saved record.
+
+    Raises:
+        HTTPException: 400 for a bad media type, frame rate, pen name, file type or empty file; 413 if
+            the file is larger than the upload limit.
+    """
     if media_type not in SUPPORTED:
         raise HTTPException(400, "media_type must be image, video, or audio")
     options = None
@@ -153,6 +222,17 @@ async def analyze(background_tasks: BackgroundTasks, file: UploadFile = File(...
 
 @router.delete("/api/history/{analysis_id}")
 def delete_analysis(analysis_id: uuid.UUID):
+    """Deletes a saved analysis and its uploaded file.
+
+    Args:
+        analysis_id: Id of the analysis.
+
+    Returns:
+        A dict naming the deleted id.
+
+    Raises:
+        HTTPException: 404 if the analysis does not exist.
+    """
     with db_connection() as conn:
         row = conn.execute("SELECT stored_name FROM analyses WHERE id=?", (str(analysis_id),)).fetchone()
         if not row:
@@ -165,6 +245,7 @@ def delete_analysis(analysis_id: uuid.UUID):
 
 @router.get("/api/export.csv")
 def export_csv():
+    """Downloads every analysis as a CSV file (time, pen, file, status, summary, metrics, events)."""
     with db_connection() as conn:
         rows = conn.execute("""SELECT created_at,pen_id,media_type,original_name,status,result_json
                                FROM analyses ORDER BY created_at DESC""").fetchall()

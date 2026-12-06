@@ -41,3 +41,23 @@ def test_live_page_is_kept_and_records_clips_for_the_upload_analysis():
     assert 'id="page-live"' in index and 'data-page="live"' in index and 'id="liveClipLen"' in index
     assert "inferenceFile(file,'video')" in monitoring and "/api/analyze" in monitoring
     assert 'window.PigSenseUI' in app_js            # same tracking / budget / summary panels as AI Analysis
+
+
+def test_video_and_sound_can_be_chosen_together_and_land_in_one_summary(tmp_path, monkeypatch):
+    from pathlib import Path
+    from custom_models import _fusion, audio_model, vision_model
+    index = (FRONTEND / 'index.html').read_text(encoding='utf-8')
+    app_js = (FRONTEND / 'public/static/js/app.js').read_text(encoding='utf-8')
+    assert 'id="pairAudioInput"' in index and 'state.pairAudio' in app_js and 'analyseSound(sound,pen)' in app_js
+
+    monkeypatch.setattr(_fusion, 'DATA', tmp_path)
+    assets = Path(__file__).parent / 'assets'
+    vision_model.predict(assets / 'pig_clip_25s.mp4', 'video', pen_id='Pair Pen')
+    sound = audio_model.predict(assets / 'pig_call.wav', 'audio', pen_id='Pair Pen')
+    message = sound['event_summary']['message']
+    assert 'Pigs seen' in message and 'Activity:' in message and '1 call(s)' in message
+    spec = sound['spectrogram']                     # the picture the model scored, for the page to draw
+    import base64
+    assert (spec['rows'], spec['cols']) == (64, 101) and spec['seconds'] == 1.0 and spec['clip_seconds'] > 0
+    assert len(base64.b64decode(spec['data'])) == 64 * 101
+    assert 'spectrogramPanel' in app_js and 'class="result-tabs"' in app_js

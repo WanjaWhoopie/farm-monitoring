@@ -21,6 +21,7 @@ SECRET = "super-secret-key-123"
 
 @pytest.fixture
 def client(tmp_path, monkeypatch):
+    """Test client with temporary storage and every delivery setting cleared; any real network call fails the test."""
     monkeypatch.setattr(storage, "DB_FILE", tmp_path / "test.sqlite")
     monkeypatch.setattr(server, "UPLOADS", tmp_path / "uploads")
     server.UPLOADS.mkdir(exist_ok=True)
@@ -31,12 +32,14 @@ def client(tmp_path, monkeypatch):
         monkeypatch.delenv(name, raising=False)
 
     def no_network(*a, **k):
+        """Stands in for the network and fails the test if anything tries to use it."""
         raise AssertionError("network used when it should not have been")
     monkeypatch.setattr(sd.request, "urlopen", no_network)
     return TestClient(fastapi_app)
 
 
 def make_window(pen="Pen 07"):
+    """Saves one urgent "fewer pigs" window for a pen so there is a summary to send, and returns the pen name."""
     _fusion.save_history(pen, [{"bucket": 5_987_702, "hour": 17, "pigs_seen": 2.9, "motion_px_s": 6.5,
                                 "sleep": 0.0, "investigating": 0.4, "eat": 0.02, "standing": 0.3, "lying": 0.0,
                                 "walk": 0.2, "drink": 0.08, "calls": 1, "neg_valence": 0.1,
@@ -45,6 +48,7 @@ def make_window(pen="Pen 07"):
 
 
 def configure_httpsms(monkeypatch):
+    """Sets a complete, valid httpSMS configuration (with a fake key) for the test."""
     monkeypatch.setenv("PIGSENSE_SUMMARY_PROVIDER", "httpsms")
     monkeypatch.setenv("PIGSENSE_HTTPSMS_KEY", SECRET)
     monkeypatch.setenv("PIGSENSE_HTTPSMS_FROM", "+250780000000")
@@ -95,10 +99,12 @@ def test_httpsms_sends_exactly_the_documented_request(client, monkeypatch):
     seen = {}
 
     class Reply(io.BytesIO):
+        """A fake provider answer that can be used in a `with` block."""
         def __enter__(self): return self
         def __exit__(self, *a): return False
 
     def fake_urlopen(req, timeout=None):
+        """Records the request the app would have sent and returns a success answer."""
         seen.update(url=req.full_url, method=req.get_method(), headers={k.lower(): v for k, v in req.header_items()},
                     body=json.loads(req.data), timeout=timeout)
         return Reply(b'{"status":"success"}')
@@ -116,6 +122,7 @@ def test_provider_errors_never_leak_the_key(client, monkeypatch):
     configure_httpsms(monkeypatch)
 
     def boom(req, timeout=None):
+        """Fails like a broken connection, with the secret key inside the error text."""
         raise URLError(f"cannot reach host with key {SECRET}")
     monkeypatch.setattr(sd.request, "urlopen", boom)
     r = client.post("/api/event-summary/send", json={"pen_id": make_window(), "confirm": True}).json()

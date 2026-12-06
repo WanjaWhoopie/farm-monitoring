@@ -1,8 +1,15 @@
-"""YOLO11n pig detector: ONNX decode, ported from farm-monitoring's deploy/check_handover.py.
+"""Finds the pigs in a picture (the YOLO11n detector).
 
-Boxes come out as (x1, y1, x2, y2, score) in the pixels of whatever frame was passed in.
-Callers must resize frames to 1280x720 first (the training camera's resolution) before calling
-detect, since the behaviour model's feature formulas assume that frame size.
+A frame goes in; a list of boxes comes out, one per pig, each with a confidence score. The model is a
+YOLO11n network trained on one class (pig) and exported to ONNX. It has no post-processing inside,
+so this module does that work itself: it pads the frame to a square (letterbox), keeps the boxes
+whose score passes the threshold, removes duplicate boxes on the same pig (non-maximum suppression)
+and maps the boxes back to the original frame. The decoding is ported from the research repo's
+`deploy/check_handover.py`.
+
+Boxes come out as (x1, y1, x2, y2, score) in the pixels of whatever frame was passed in. Callers
+must resize frames to 1280x720 first (the training camera's size), because the behaviour model's
+feature formulas assume that frame size.
 """
 from __future__ import annotations
 
@@ -20,6 +27,20 @@ DETECTOR_DIR = MODELS / "detector"
 
 
 def letterbox(img: np.ndarray, size: int = 640, pad: int = 114):
+    """Resizes a picture to fit a square without stretching it, filling the spare space with grey.
+
+    The model only accepts square input. Scaling the longer side to `size` and padding the shorter
+    side keeps pigs the right shape.
+
+    Args:
+        img: The picture as a BGR array of shape (height, width, 3).
+        size: Side length of the square output, in pixels.
+        pad: Grey level (0 to 255) used for the padding.
+
+    Returns:
+        A tuple of the padded image, the scale factor applied to the original, and the (left, top)
+        padding in pixels. The last two are needed to map boxes back to the original picture.
+    """
     h, w = img.shape[:2]
     r = min(size / h, size / w)
     nw, nh = int(round(w * r)), int(round(h * r))
@@ -32,6 +53,19 @@ def letterbox(img: np.ndarray, size: int = 640, pad: int = 114):
 
 
 def nms(boxes: np.ndarray, scores: np.ndarray, iou_thr: float) -> list[int]:
+    """Removes duplicate boxes drawn around the same pig (non-maximum suppression).
+
+    Boxes are visited from the highest score down. Each box is kept, and any lower-scoring box that
+    overlaps it by `iou_thr` or more is discarded as a duplicate.
+
+    Args:
+        boxes: Candidate boxes, shape (N, 4), each row (x1, y1, x2, y2).
+        scores: Confidence of each box, shape (N,).
+        iou_thr: Overlap (0 to 1) above which a lower-scoring box counts as a duplicate.
+
+    Returns:
+        Indices of the boxes to keep, best score first.
+    """
     order = scores.argsort()[::-1]
     keep = []
     while len(order):
@@ -52,13 +86,29 @@ def nms(boxes: np.ndarray, scores: np.ndarray, iou_thr: float) -> list[int]:
 
 @lru_cache(maxsize=1)
 def _session_and_config() -> tuple[ort.InferenceSession, dict]:
+    """Loads the ONNX detector and its `config.json` once and reuses them.
+
+    Returns:
+        The ONNX Runtime session and the parsed config (input size and name, model file).
+    """
     cfg = json.loads((DETECTOR_DIR / "config.json").read_text())
     sess = ort.InferenceSession(str(DETECTOR_DIR / cfg["file"]), providers=["CPUExecutionProvider"])
     return sess, cfg
 
 
 def default_conf() -> float:
-    """Score threshold: 0.25 (the validated value) unless PIGSENSE_DETECTOR_CONF is set, e.g. 0.8 as in the Edge Impulse export."""
+    """Returns the confidence a box needs to count as a pig.
+
+    The default is 0.25, the value the detector was evaluated at. Set the environment variable
+    `PIGSENSE_DETECTOR_CONF` to change it. A sweep on the held-out clip found 0.6 gave the best
+    balance of false boxes and missed pigs; 0.8 (the Edge Impulse export value) misses many pigs.
+
+    Returns:
+        The threshold, a number strictly between 0 and 1.
+
+    Raises:
+        ValueError: If `PIGSENSE_DETECTOR_CONF` is set but is not a number between 0 and 1.
+    """
     raw = os.environ.get("PIGSENSE_DETECTOR_CONF", "").strip()
     if not raw:
         return 0.25
@@ -72,7 +122,17 @@ def default_conf() -> float:
 
 
 def detect(frame_bgr: np.ndarray, conf: float | None = None, iou_thr: float = 0.7) -> np.ndarray:
-    """Boxes (x1, y1, x2, y2, score) in frame_bgr's own pixel space. Empty (0, 5) array if none."""
+    """Finds the pigs in one frame.
+
+    Args:
+        frame_bgr: The frame as a BGR array (OpenCV order), already resized to 1280x720.
+        conf: Minimum score for a box to be kept. Uses `default_conf()` when not given.
+        iou_thr: Overlap above which two boxes are treated as the same pig and the weaker one is dropped.
+
+    Returns:
+        An array of shape (N, 5), each row (x1, y1, x2, y2, score), in the pixels of `frame_bgr`.
+        An empty (0, 5) array when no pig is found.
+    """
     conf = default_conf() if conf is None else conf
     sess, cfg = _session_and_config()
     size = cfg["input"]["shape"][2]

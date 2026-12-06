@@ -28,12 +28,34 @@ results: list[tuple[bool, str, str]] = []
 
 
 def check(ok: bool, name: str, detail: str = "") -> bool:
+    """Records and prints one pass/fail line.
+
+    Args:
+        ok: Whether the check passed.
+        name: What was checked.
+        detail: Optional extra information shown in brackets.
+
+    Returns:
+        `ok` as a bool, so checks can be chained.
+    """
     results.append((bool(ok), name, detail))
     print(f"[{'PASS' if ok else 'FAIL'}] {name}" + (f"  ({detail})" if detail else ""), flush=True)
     return bool(ok)
 
 
 def upload(base: str, kind: str, filename: str, mime: str, pen: str) -> dict:
+    """Uploads one of the small test files from `tests/assets/` to the running server.
+
+    Args:
+        base: Server address, for example `http://127.0.0.1:8001`.
+        kind: "image", "video" or "audio".
+        filename: File name inside `tests/assets/`.
+        mime: The file's media type.
+        pen: Pen name to analyse it under.
+
+    Returns:
+        The server's JSON answer.
+    """
     with open(ASSETS / filename, "rb") as f:
         r = requests.post(f"{base}/api/analyze", files={"file": (filename, f, mime)},
                           data={"media_type": kind, "pen_id": pen}, timeout=300)
@@ -42,6 +64,11 @@ def upload(base: str, kind: str, filename: str, mime: str, pen: str) -> dict:
 
 
 def main() -> int:
+    """Runs every check against the server and prints a final tally.
+
+    Returns:
+        0 if every check passed, otherwise 1.
+    """
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--base", default="http://127.0.0.1:8000")
     base = ap.parse_args().base.rstrip("/")

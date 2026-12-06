@@ -1,8 +1,13 @@
-"""Frame-to-frame box tracker: greedy IoU matching, not the ByteTrack used in the research evaluation.
+"""Follows each pig from one video frame to the next by matching overlapping boxes.
 
-farm-monitoring's own accuracy numbers (identity switches per 5 min, etc.) come from ByteTrack and
-do not apply to this tracker. This is only here to give the behaviour model a speed feature and a
-stable-enough track id across the short window a single upload covers; it is not validated.
+The detector only says "there are pigs here" for every frame on its own. To work out how fast a pig
+moves, or what share of its time it spends eating, the same pig must keep the same number across
+frames. This module hands out those numbers (track ids).
+
+It uses a simple greedy rule: a box takes the id of the previous box it overlaps most. That is not
+the ByteTrack tracker used in the research evaluation, so the research identity-switch numbers do
+not apply here. It is good enough for the short clip behind a single upload and has not been
+validated beyond that.
 """
 from __future__ import annotations
 
@@ -10,6 +15,18 @@ import numpy as np
 
 
 def _iou_xyxy(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    """Computes how much every box in one set overlaps every box in another.
+
+    Overlap is "intersection over union" (IoU): the shared area divided by the combined area. It is
+    1.0 for identical boxes and 0.0 for boxes that do not touch.
+
+    Args:
+        a: Boxes as an array of shape (N, 4), each row (x1, y1, x2, y2) in pixels.
+        b: Boxes as an array of shape (M, 4), same layout.
+
+    Returns:
+        An (N, M) array where entry (i, j) is the IoU of box a[i] with box b[j].
+    """
     xx1 = np.maximum(a[:, None, 0], b[None, :, 0]); yy1 = np.maximum(a[:, None, 1], b[None, :, 1])
     xx2 = np.minimum(a[:, None, 2], b[None, :, 2]); yy2 = np.minimum(a[:, None, 3], b[None, :, 3])
     inter = np.clip(xx2 - xx1, 0, None) * np.clip(yy2 - yy1, 0, None)
@@ -18,14 +35,42 @@ def _iou_xyxy(a: np.ndarray, b: np.ndarray) -> np.ndarray:
 
 
 class GreedyIouTracker:
+    """Gives each pig a stable id across frames by greedily matching overlapping boxes.
+
+    Call `update` once per frame, in time order. A detection joins the existing track it overlaps
+    most (best pairs first, each track and detection used once). A detection that matches nothing
+    starts a new track. A track that goes unmatched for more than `max_missed` frames is dropped,
+    so a pig that leaves view and comes back gets a new id.
+
+    Attributes:
+        iou_threshold: Minimum overlap for a detection to continue an existing track.
+        max_missed: How many frames in a row a track may go unmatched before it is dropped.
+    """
+
     def __init__(self, iou_threshold: float = 0.3, max_missed: int = 3):
+        """Creates an empty tracker.
+
+        Args:
+            iou_threshold: Minimum overlap (0 to 1) between a new box and a track's last box for
+                them to count as the same pig.
+            max_missed: Number of consecutive frames a pig may be missing before its track ends.
+        """
         self.iou_threshold = iou_threshold
         self.max_missed = max_missed
         self._next_id = 0
         self._tracks: dict[int, dict] = {}  # id -> {"box": xyxy, "missed": int}
 
     def update(self, boxes_xyxy: np.ndarray) -> list[int]:
-        """Assign a track id to each row of boxes_xyxy (frame's detections, any order)."""
+        """Assigns a track id to every detection in one frame.
+
+        Args:
+            boxes_xyxy: This frame's detections as an array of shape (N, 4), each row
+                (x1, y1, x2, y2). The order does not matter.
+
+        Returns:
+            A list of N track ids, one per input row, in the same order. Existing pigs keep their
+            id; new pigs get the next unused id.
+        """
         assigned = [-1] * len(boxes_xyxy)
         if self._tracks and len(boxes_xyxy):
             track_ids = list(self._tracks.keys())

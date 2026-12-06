@@ -1,18 +1,29 @@
-"""Fusion rule engine: ported from farm-monitoring's scripts/fusion_rules.py, generic functions
-only (add_fields, fit_baseline, zscores, persist, the shape of apply_rules). Thresholds, severity
-and targets are read from backend/models/rules.json, the actual deployed rules file -- not
-reinvented or hardcoded here.
+"""Decides whether a pen looks unusual, by comparing it with that pen's own normal.
 
-Per-pen window history lives in backend/data/pen_windows/<pen_id>.json. A "window" here is
-whatever one or two uploads land in the same 5-minute wall-clock bucket for a pen; see
-vision_model.py / audio_model.py for how fields get merged into one. This is a real simplification
-versus a continuously running device: baselines need real history to mean anything, and with only
-occasional uploads a pen may go a long time before any rule can fire at all. That is reported
-honestly (see "baseline_status" below), not papered over.
+Story in four steps:
+
+1. **Windows.** Each pen keeps a history of five-minute "windows". A window holds what was measured in
+   those minutes: pigs seen, the activity budget, movement, and calls from the audio model. A video
+   and a sound recording from the same five minutes land in the same window; that is how vision and
+   audio are fused.
+2. **Baseline.** For each hour of the day the engine learns what is normal for the pen: the middle
+   value (median) and the usual spread of each measurement.
+3. **Z-scores.** The newest window is scored by how many "spreads" it sits from the median, a z-score.
+4. **Rules.** Six rules (movement, rest, call, count, feeding, combined) turn z-scores into yes/no
+   flags. A rule only fires when it is true in at least 2 of the last 3 windows, so one odd reading
+   never raises an alarm. The fired rules set a severity from 0 (normal) to 3 (urgent).
+
+The thresholds, feeding hours and severity targets come from `backend/models/rules.json`, the
+deployed rules file from the research repo (`scripts/fusion_rules.py`). They are not hardcoded here.
+
+Each pen's history is stored in `backend/data/pen_windows/<pen name>.json`. With only occasional
+uploads, a pen may go a long time before it has enough history for any rule to fire. The result
+says so through `baseline_status` instead of guessing.
 """
 from __future__ import annotations
 
 import json
+import os
 import threading
 import time
 from collections import defaultdict
@@ -35,6 +46,15 @@ _locks_guard = threading.Lock()
 
 
 def _lock_for(pen_id: str) -> threading.Lock:
+    """Returns the lock that protects one pen's history file.
+
+    Args:
+        pen_id: Name of the pen.
+
+    Returns:
+        A lock unique to that pen (created on first use). Different pens never share a lock, so they
+        never wait for each other.
+    """
     with _locks_guard:
         return _pen_locks[pen_id]
 
@@ -49,30 +69,75 @@ AUDIO_PROFILE = "new_farm_audio"  # conservative default until a farm has local 
 
 
 def _rules_config() -> dict:
+    """Reads the deployed rules file (`models/rules.json`) fresh from disk.
+
+    Returns:
+        The parsed rules: thresholds per rule, feeding hours and the persistence setting.
+    """
     return json.loads((MODELS / "rules.json").read_text())
 
 
 def _pen_path(pen_id: str) -> Path:
+    """Gives the history file for a pen.
+
+    Args:
+        pen_id: Name of the pen. Anything other than letters, digits, "-" and "_" becomes "_" so the
+            name is safe to use as a file name.
+
+    Returns:
+        Path of the pen's JSON file inside `DATA`.
+    """
     safe = "".join(c if c.isalnum() or c in "-_" else "_" for c in str(pen_id))
     return DATA / f"{safe}.json"
 
 
 def load_history(pen_id: str) -> list[dict]:
+    """Loads a pen's saved windows, oldest first.
+
+    Args:
+        pen_id: Name of the pen.
+
+    Returns:
+        The list of windows, or an empty list if the pen has no history yet.
+    """
     p = _pen_path(pen_id)
     return json.loads(p.read_text()) if p.exists() else []
 
 
 def save_history(pen_id: str, history: list[dict]) -> None:
+    """Saves a pen's windows, keeping only the newest `MAX_HISTORY`.
+
+    Args:
+        pen_id: Name of the pen.
+        history: The full list of windows, oldest first.
+    """
     _pen_path(pen_id).write_text(json.dumps(history[-MAX_HISTORY:]))
 
 
 def latest_window(pen_id: str) -> dict | None:
-    """The newest real window for a pen (seeded demo history has negative bucket ids and is skipped)."""
+    """Finds the newest window that was really measured and checked against the rules.
+
+    Seeded stand-in history (see `seed_demo_baseline`) is skipped: its bucket numbers are negative.
+
+    Args:
+        pen_id: Name of the pen.
+
+    Returns:
+        The window, or None if the pen has no real, evaluated window yet.
+    """
     real = [w for w in load_history(pen_id) if w.get("bucket", -1) > 0 and "_fired" in w]
     return real[-1] if real else None
 
 
 def window_bucket(ts: float | None = None) -> int:
+    """Numbers the five-minute slot of the clock that a moment falls in.
+
+    Args:
+        ts: A Unix time in seconds. Uses the current time when not given.
+
+    Returns:
+        The count of whole five-minute slots since 1970. Two moments in the same slot share a number.
+    """
     ts = ts if ts is not None else time.time()
     return int(ts // (WINDOW_MINUTES * 60))
 
@@ -82,14 +147,22 @@ AUDIO_KEYS = {"calls", "neg_valence"}
 
 
 def merge_window(pen_id: str, fields: dict[str, Any]) -> dict:
-    """Merge fields into the current window for this pen; start a new window if needed.
+    """Adds new measurements to the pen's current window, or starts a new window.
 
-    A window is one observation per modality. A video and an audio clip uploaded in the same
-    5-minute bucket pair up into one window (that is how vision + audio get fused). A second
-    vision (or second audio) observation in the same bucket starts the NEXT window instead of
-    overwriting the first -- otherwise two back-to-back uploads would collapse into one window
-    and the rules' "2 of the last 3 windows" persistence could never be met from uploads.
-    On a device that emits one record per 5 minutes this is identical to bucket-based windows.
+    A window holds one observation per kind (vision, audio). A video and a sound recording that
+    arrive in the same five-minute slot are paired into one window. A second vision (or second
+    audio) observation in the same slot starts the NEXT window instead of overwriting the first.
+    Without that, two uploads in a row would collapse into one window and the "2 of the last 3
+    windows" rule could never be met from uploads. On a device that sends one record every five
+    minutes, this behaves exactly like plain five-minute windows.
+
+    Args:
+        pen_id: Name of the pen.
+        fields: Measurements to add, such as `pigs_seen` and the behaviour shares for vision, or
+            `calls` and `neg_valence` for audio. Entries that are None are ignored when merging.
+
+    Returns:
+        The window that now holds these measurements (the newest one in the history).
     """
     bucket = window_bucket()
     history = load_history(pen_id)
@@ -107,6 +180,15 @@ def merge_window(pen_id: str, fields: dict[str, Any]) -> dict:
 
 
 def _add_fields(df: pd.DataFrame) -> pd.DataFrame:
+    """Adds the combined columns the rules use to a table of windows.
+
+    Args:
+        df: One row per window, with an `hour` column and the behaviour shares.
+
+    Returns:
+        A copy with missing measurement columns filled with NaN, plus `active` (investigating + eat
+        + walk + drink), `rest` (sleep + lying) and `hod` (hour of day, 0 to 23).
+    """
     df = df.copy()
     for c in REST + ACTIVE + ["eat", "pigs_seen", "neg_valence"]:
         if c not in df.columns:
@@ -118,6 +200,19 @@ def _add_fields(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def _fit_baseline(history: pd.DataFrame) -> tuple[pd.DataFrame, dict[str, bool]]:
+    """Learns what is normal for each hour of the day from past windows.
+
+    For every hour and every watched measurement it needs at least `MIN_SAMPLES_PER_HOUR` windows.
+    It then stores the median and a robust spread (the median absolute deviation, scaled to be
+    comparable with a standard deviation, never smaller than that measurement's floor in `FLOORS`).
+
+    Args:
+        history: Past windows, one row each (the newest window excluded).
+
+    Returns:
+        A table indexed by hour of day with `<field>_med` and `<field>_spread` columns (NaN where
+        there is too little data), and a second value that is currently always an empty dict.
+    """
     allw = _add_fields(history)
     rows, enough = [], {}
     for hod, g in allw.groupby("hod"):
@@ -136,6 +231,18 @@ def _fit_baseline(history: pd.DataFrame) -> tuple[pd.DataFrame, dict[str, bool]]
 
 
 def _zscore_row(row: dict, base: pd.DataFrame) -> dict:
+    """Scores one window against the learned baseline.
+
+    A z-score says how many "spreads" a value sits above (+) or below (-) the pen's usual value for
+    that hour. It is left as None when the baseline for that hour or the measurement is missing.
+
+    Args:
+        row: The window to score, including its `hour`.
+        base: The table returned by `_fit_baseline`.
+
+    Returns:
+        A copy of the window with extra `active`/`rest` totals and one `z_<field>` entry per field.
+    """
     row = dict(row)
     if "active" not in row and any(row.get(c) is not None for c in ACTIVE):
         row["active"] = sum(row.get(c) or 0 for c in ACTIVE) if any(row.get(c) is not None for c in ACTIVE) else None
@@ -151,12 +258,37 @@ def _zscore_row(row: dict, base: pd.DataFrame) -> dict:
 
 
 def _recent_raw(history: list[dict], rule: str, n: int) -> list[bool]:
+    """Looks up whether a rule's condition held in each of the last few windows.
+
+    Args:
+        history: Earlier windows, oldest first.
+        rule: Name of the rule, for example "count".
+        n: How many of the most recent windows to look at.
+
+    Returns:
+        One True/False per window (False when the window has no record for the rule).
+    """
     return [bool(h.get("_raw", {}).get(rule, False)) for h in history[-n:]]
 
 
 def evaluate(pen_id: str, window: dict) -> dict:
-    """Z-score the current window against this pen's history, apply the six rules with
-    persistence, and return {"zscores", "raw", "fired", "severity", "baseline_status"}.
+    """Checks the newest window against the pen's history and decides which rules fire.
+
+    Steps: learn the baseline from all earlier windows, z-score the new window, test each rule's
+    condition ("raw"), then require the condition in 2 of the last 3 windows ("fired"). The count
+    rule works from the pig count alone. The other rules are switched off when fewer than 4 pigs are
+    seen, because the activity numbers are not trustworthy then. Severity is 1 when movement, rest,
+    feeding or call fires; 2 for the combined rule or a long run of vision rules; 3 when the count
+    rule fires. The outcome is saved onto the window for the next check.
+
+    Args:
+        pen_id: Name of the pen.
+        window: The newest window, which must already be the last entry in the pen's history.
+
+    Returns:
+        A dict with `zscores`, `raw` (conditions this window), `fired` (after persistence),
+        `severity` (0 to 3), `baseline_status` (whether each field has a baseline for this hour) and
+        `windows_of_history` (how many windows the pen has).
     """
     rules_cfg = _rules_config()
     history = load_history(pen_id)
@@ -172,6 +304,7 @@ def evaluate(pen_id: str, window: dict) -> dict:
     z = _zscore_row(window, base) if len(base) else {**window, **{f"z_{f}": None for f in FIELDS}}
 
     def zt(rule: str) -> float:
+        """Returns the z-score threshold for a rule from the rules file, for the audio profile in use."""
         return rules_cfg["rules"][rule]["z_threshold"][AUDIO_PROFILE]
 
     gated = (window.get("pigs_seen") is not None and window["pigs_seen"] < 4.0)
@@ -180,6 +313,7 @@ def evaluate(pen_id: str, window: dict) -> dict:
     min_calls = 5
 
     def ok(name: str) -> bool:
+        """Says whether a z-score could be computed for a field (it is None when there is no baseline)."""
         return z.get(f"z_{name}") is not None
 
     raw = {
@@ -223,32 +357,66 @@ def evaluate(pen_id: str, window: dict) -> dict:
             "windows_of_history": len(history)}
 
 
+def auto_seed_enabled() -> bool:
+    """Tells whether a brand-new pen should get stand-in history automatically (demo setting).
+
+    Controlled by the environment variable `PIGSENSE_AUTO_SEED_BASELINE` ("1", "true" or "yes" turns
+    it on). It is off by default, so a real farm never gets made-up history.
+
+    Returns:
+        True when new pens are seeded on their first analysis.
+    """
+    return os.environ.get("PIGSENSE_AUTO_SEED_BASELINE", "").strip().lower() in ("1", "true", "yes")
+
+
 def merge_and_evaluate(pen_id: str, fields: dict[str, Any]) -> tuple[dict, dict]:
-    """merge_window + evaluate as one atomic step per pen. Use this from adapters instead of
-    calling merge_window and evaluate separately -- a video upload's inference can take tens of
-    seconds, and a concurrent audio upload for the same pen landing in between those two calls
-    silently loses updates otherwise (confirmed with a concurrency stress test). Returns
-    (window, result), the same two values merge_window and evaluate would have returned.
+    """Adds measurements and checks the rules as one step that no other upload can interrupt.
+
+    Always use this instead of calling `merge_window` and `evaluate` separately. A video upload can
+    take tens of seconds, and a sound upload for the same pen that landed between those two calls
+    would silently overwrite the other's update (a concurrency test showed this). A lock per pen
+    prevents that without making different pens wait for each other.
+
+    When `auto_seed_enabled()` is on and the pen has no history yet, the stand-in baseline is written
+    first, so the very first analysis of a pen can already be judged by the rules.
+
+    Args:
+        pen_id: Name of the pen.
+        fields: Measurements to add, as for `merge_window`.
+
+    Returns:
+        A tuple of the updated window and the `evaluate` result.
     """
     with _lock_for(pen_id):
+        if auto_seed_enabled() and not load_history(pen_id):
+            seed_demo_baseline(pen_id)
         window = merge_window(pen_id, fields)
         result = evaluate(pen_id, window)
     return window, result
 
 
+# A typical normal window used to build the stand-in history below. Not measured from any real pen.
 _NORMAL_WINDOW = {"pigs_seen": 8.0, "motion_px_s": 40.0, "sleep": 0.1, "investigating": 0.3, "eat": 0.25,
                    "standing": 0.15, "lying": 0.1, "walk": 0.08, "drink": 0.02, "calls": 10, "neg_valence": 0.15}
 
 
 def seed_demo_baseline(pen_id: str, days_equivalent: int = 30) -> int:
-    """Write synthetic normal-day history so this pen has a baseline to z-score against.
+    """Writes stand-in "normal" history so a brand-new pen has something to be compared with.
 
-    This does NOT fabricate a rule firing. It only gives the real rules the week of normal
-    history they need by design (scripts/fusion_rules.py assumes 7 normal days before any rule
-    has a baseline). Whether a rule then fires depends entirely on what a real upload's real
-    model output looks like against this baseline -- same as it would on an actual farm after
-    its first real week. Seeded windows use negative bucket ids so they never collide with, or
-    get confused for, real wall-clock windows.
+    A real farm builds this history over its first week. The demo cannot wait a week, so this fills
+    the pen with 240 five-minute windows spread over all 24 hours. Every window is `_NORMAL_WINDOW`
+    (about 8 pigs, a typical activity mix, about 10 calls) varied randomly by about 10 percent.
+
+    This never makes a rule fire. Whether a rule fires depends only on how a real upload's numbers
+    compare with this profile. Seeded windows get negative bucket numbers so they can never be
+    confused with real windows. Seeding replaces any history the pen already has.
+
+    Args:
+        pen_id: Name of the pen to seed.
+        days_equivalent: How many days the history should pretend to cover.
+
+    Returns:
+        The number of windows written.
     """
     rng = np.random.default_rng(42)
     history = []

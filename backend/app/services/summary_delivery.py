@@ -1,13 +1,16 @@
-"""How an event summary leaves the farm. One provider is chosen with PIGSENSE_SUMMARY_PROVIDER:
+"""Sends the event summary to the farmer as a text message.
 
-    dry_run   (default) builds the message and sends nothing
-    httpsms   sends through the httpSMS API, i.e. your own Android phone + SIM as the gateway
-    twilio    delegates to the existing Twilio code in app/api/monitoring.py, which is NOT modified
+One delivery method ("provider") is chosen with the `PIGSENSE_SUMMARY_PROVIDER` setting:
 
-httpSMS settings (backend/.env, never in the browser):
-    PIGSENSE_HTTPSMS_KEY   API key from your httpSMS account
-    PIGSENSE_HTTPSMS_FROM  the gateway phone's number, e.g. +250780000000
-    PIGSENSE_HTTPSMS_TO    who receives the summary (a different phone), e.g. +250788123456
+* `dry_run` (the default) builds the message and sends nothing.
+* `httpsms` sends through the httpSMS service, which uses your own Android phone and SIM as the sender.
+* `twilio` uses the existing Twilio code in `app/api/monitoring.py`, which is left unchanged.
+
+httpSMS settings, kept in `backend/.env` and never typed into the web page:
+
+* `PIGSENSE_HTTPSMS_KEY`: API key from your httpSMS account.
+* `PIGSENSE_HTTPSMS_FROM`: the sending phone's number, for example `+250780000000`.
+* `PIGSENSE_HTTPSMS_TO`: who receives the summary (a different phone), for example `+250788123456`.
 """
 from __future__ import annotations
 
@@ -23,11 +26,26 @@ E164 = re.compile(r"\+[1-9]\d{6,14}")
 
 
 def _env(name: str) -> str:
+    """Reads an environment setting, with surrounding spaces removed.
+
+    Args:
+        name: Name of the environment variable.
+
+    Returns:
+        Its value, or an empty string if it is not set.
+    """
     return os.environ.get(name, "").strip()
 
 
 def provider_status() -> dict:
-    """Which provider is active and whether it could send. Never includes secrets."""
+    """Says which delivery provider is active and whether it is ready to send.
+
+    The result is safe to show on the page: it never contains keys or phone numbers.
+
+    Returns:
+        A dict with the `provider` name, whether it is a known one (`valid`), whether it is `ready`,
+        whether it `sends_real_messages`, the names of any `missing` settings and a short `note`.
+    """
     name = _env("PIGSENSE_SUMMARY_PROVIDER").lower() or "dry_run"
     status = {"provider": name, "valid": name in PROVIDERS, "ready": False, "sends_real_messages": False, "missing": []}
     if name not in PROVIDERS:
@@ -52,6 +70,14 @@ def provider_status() -> dict:
 
 
 def _send_httpsms(body: str) -> None:
+    """Sends one SMS through the httpSMS service.
+
+    Args:
+        body: Text of the message.
+
+    Raises:
+        urllib.error.URLError: If the service cannot be reached or answers with an error.
+    """
     payload = {"content": body, "from": _env("PIGSENSE_HTTPSMS_FROM"), "to": _env("PIGSENSE_HTTPSMS_TO")}
     req = request.Request(HTTPSMS_URL, data=json.dumps(payload).encode("utf-8"), method="POST",
                           headers={"x-api-key": _env("PIGSENSE_HTTPSMS_KEY"),
@@ -61,10 +87,17 @@ def _send_httpsms(body: str) -> None:
 
 
 def send(body: str) -> dict:
-    """Send one message through the active provider. Returns {provider, status, sent, message}; never raises.
+    """Sends one message through the active provider. It never raises an error.
 
-    status: dry_run | submitted | not_configured | failed. "submitted" means the provider accepted it,
-    not that a phone received it.
+    Provider errors can contain keys or phone numbers, so a failure reports only the error type.
+
+    Args:
+        body: Text of the message.
+
+    Returns:
+        A dict with `provider`, `status`, `sent` (True only for a real send) and a `message` for the
+        person. `status` is one of "dry_run", "submitted", "not_configured" or "failed". "submitted"
+        means the provider accepted the message, not that a phone received it.
     """
     st = provider_status()
     name = st["provider"]

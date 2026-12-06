@@ -26,6 +26,14 @@ REST, ACTIVE = ["sleep", "lying"], ["investigating", "eat", "walk", "drink"]
 
 
 def shares(budget: dict) -> dict:
+    """Condenses a seven-behaviour budget into the three numbers compared here.
+
+    Args:
+        budget: Share of time per behaviour (each from 0 to 1).
+
+    Returns:
+        A dict with `rest` (sleep + lying), `active` (investigating + eat + walk + drink) and `eat`.
+    """
     return {"rest": sum(budget[c] for c in REST), "active": sum(budget[c] for c in ACTIVE), "eat": budget["eat"]}
 
 
@@ -44,6 +52,12 @@ def human_budget(clip_dir: Path) -> dict | None:
 
 
 def main() -> int:
+    """Uploads two clips, prints the model's budget beside the human labels and compares the change.
+
+    Returns:
+        0 if the model's direction of change agrees with the human labels for rest, active and eat
+        (or there are no labels to compare with); 1 otherwise.
+    """
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--base", default="http://127.0.0.1:8000")
     ap.add_argument("--clip", action="append", required=True, type=Path, help="clip folder, give exactly two")

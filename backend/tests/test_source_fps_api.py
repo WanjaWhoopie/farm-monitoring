@@ -13,6 +13,7 @@ from app.services import inference
 
 @pytest.fixture
 def client(tmp_path, monkeypatch):
+    """Test client with an empty temporary database and no model adapters configured."""
     monkeypatch.setattr(storage, "DB_FILE", tmp_path / "t.sqlite")
     monkeypatch.setattr(server, "UPLOADS", tmp_path / "uploads")
     server.UPLOADS.mkdir(exist_ok=True)
@@ -24,6 +25,7 @@ def client(tmp_path, monkeypatch):
 
 
 def post(client, fps):
+    """Uploads a tiny fake video with the given frame rate text and returns the response."""
     return client.post("/api/analyze", files={"file": ("a.mp4", io.BytesIO(b"x" * 64), "video/mp4")},
                        data={"media_type": "video", "pen_id": "Pen 1", "source_fps": fps})
 

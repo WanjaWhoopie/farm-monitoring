@@ -13,6 +13,13 @@ from custom_models import vision_model as vm
 
 
 def make_video(path, fps, frames):
+    """Writes a tiny test video (64x48, one grey level per frame) and returns its path.
+
+    Args:
+        path: Where to write the file.
+        fps: Frame rate to store in the file.
+        frames: Number of frames.
+    """
     writer = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"mp4v"), fps, (64, 48))
     for i in range(frames):
         writer.write(np.full((48, 64, 3), i % 255, np.uint8))

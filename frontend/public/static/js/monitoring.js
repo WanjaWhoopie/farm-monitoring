@@ -1,25 +1,84 @@
+/**
+ * Alerts and Live monitoring pages.
+ *
+ * Part 1, Farmer alerts: lists the alerts the rules raised, shows the message for the selected alert,
+ * lets the farmer acknowledge it, and sends it by email or SMS (only when the person clicks).
+ *
+ * Part 2, Live cameras and audio: shows a webcam or a local IP camera and the microphone. The camera is
+ * recorded in back-to-back short clips; each clip goes through exactly the same analysis as an upload
+ * (detect, track, behaviour, activity budget, rules, event summary). Microphone clips go to the same
+ * pen, so a clip and a sound heard at the same moment join into one summary.
+ *
+ * Uses `window.PigSenseUI` from `app.js` to draw results the same way as the AI Analysis page.
+ */
 (() => {
   'use strict';
-  // Farmer alerts page: the inbox of alerts raised by the models and fusion rules, message preview, acknowledge, and the
-  // manual email/SMS send. (The scripted farm demo was removed.)
+  /**
+   * Finds the first element that matches a CSS selector.
+   *
+   * @param {string} s CSS selector.
+   * @returns {Element|null} The element, or null.
+   */
   const $ = s => document.querySelector(s);
+  /**
+   * Finds every element that matches a CSS selector.
+   *
+   * @param {string} s CSS selector.
+   * @returns {Element[]} A real array.
+   */
   const $$ = s => [...document.querySelectorAll(s)];
+  /**
+   * Makes text safe to place inside HTML.
+   *
+   * @param {*} x Any value (null becomes an empty string).
+   * @returns {string} The text with & < > " ' replaced by HTML codes.
+   */
   const escape = x => String(x ?? '').replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  /**
+   * The alert currently open in the preview, and the latest list loaded from the server.
+   */
   let selectedAlert = null, lastAlerts = [];
 
+  /**
+   * Calls the server and returns its JSON answer.
+   *
+   * @param {string} path Address to call.
+   * @param {RequestInit} [options] Fetch options.
+   * @returns {Promise<object>} The parsed answer.
+   * @throws {Error} With the server's message when the answer is not OK.
+   */
   async function api(path, options={}) {
     const r=await fetch(path,options);
     let j;try{j=await r.json()}catch{j={detail:r.statusText}}
     if(!r.ok)throw new Error(typeof j.detail==='string'?j.detail:'Request failed');
     return j;
   }
+  /**
+   * Sends JSON to the server with POST.
+   *
+   * @param {string} path Address to call.
+   * @param {object} obj Data to send.
+   * @returns {Promise<object>} The parsed answer.
+   */
   const post = (path, obj) => api(path, {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(obj)});
+  /**
+   * Shows a short message at the bottom of the page for a few seconds.
+   *
+   * @param {string} msg The text to show.
+   */
   function note(msg) {
     const el=$('#toast'); el.textContent=msg;el.classList.add('visible');clearTimeout(window.pigsenseMessageTimer);
     window.pigsenseMessageTimer=setTimeout(()=>el.classList.remove('visible'),4300);
   }
 
-  // Alerts are traced to a real model adapter (origin "model").
+  /**
+   * ---- Farmer alerts page.
+   */
+  /**
+   * Loads the alert inbox and the notification settings, and draws them.
+   *
+   * @param {string|null} [targetId=null] Alert to open in the preview afterwards (the one already open is kept).
+   */
   async function loadAlerts(targetId=null){
     try{
       lastAlerts=await api('/api/alerts');
@@ -34,6 +93,11 @@
       $('#alertSendHint').textContent=(!settings.email_ready&&!settings.sms_ready)?'No email/SMS provider configured yet. Add credentials in your local .env file.':'Sending requires your explicit click. Provider submission does not guarantee delivery.';
     }catch(err){note('Could not load alerts: '+err.message)}
   }
+  /**
+   * Shows one alert's message in the preview, with the Acknowledge button and the right Send label.
+   *
+   * @param {string} id Id of the alert.
+   */
   async function openAlert(id){
     selectedAlert=id;const a=lastAlerts.find(x=>x.id===id);if(!a)return;
     $$('.alert-item').forEach(el=>el.classList.toggle('selected',el.dataset.alert===id));
@@ -48,8 +112,15 @@
     $('#notifyActions').classList.remove('hidden');
     $('#alertSend').textContent=a.origin==='demo'?'Send DEMO TEST notification':'Send farmer notification';
   }
+  /**
+   * Clicking an alert in the list opens it in the preview.
+   */
   $('#alertList').addEventListener('click',e=>{const id=e.target.closest('[data-alert]')?.dataset.alert;if(id)openAlert(id).catch(err=>note(err.message))});
   $('#alertRefresh').addEventListener('click',()=>loadAlerts());
+  /**
+   * Send button: after confirmation, sends the open alert by the ticked channels (email and/or SMS)
+   * and reports the result per channel.
+   */
   $('#alertSend').addEventListener('click',async()=>{
     if(!selectedAlert)return;
     const chosen={email:$('#notifyEmail').checked,sms:$('#notifySms').checked};
@@ -65,23 +136,70 @@
     }catch(err){note('Notification failed: '+err.message)}finally{$('#alertSend').disabled=false}
   });
 
-  // Hook for the original router: load the inbox whenever the page is opened.
+  /**
+   * Reloads the inbox whenever the Alerts page is opened from the menu or from a shortcut button.
+   */
   document.querySelectorAll('[data-page="alerts"]').forEach(button=>button.addEventListener('click',()=>loadAlerts()));
   document.querySelectorAll('[data-go="alerts"]').forEach(button=>button.addEventListener('click',()=>loadAlerts()));
 
-  // ---- Live monitoring page: browser webcam / IP camera / microphone.
+  /**
+   * ---- Live cameras and audio page.
+   */
+  /**
+   * The current time of day, for the clock on the live picture.
+   *
+   * @returns {string} The time in the viewer's format.
+   */
   const clock = () => new Date().toLocaleTimeString();
+  /**
+   * Builds the numbered list of suggested actions for an assessment.
+   *
+   * @param {object} a The guidance returned with an analysis.
+   * @returns {string} HTML.
+   */
   const adviceHtml = a => `<ol class="advice-list">${(a?.actions||[]).map(x=>`<li>${escape(x)}</li>`).join('')}</ol>`;
+  /**
+   * Gives a short label for an assessment's level.
+   *
+   * @param {object} a The guidance returned with an analysis.
+   * @returns {string} For example "Inspect pen" or "Routine".
+   */
   const stateText=a=>a?.level==='inspect'?'Inspect pen':a?.level==='observe'?'Watch / inspect':a?.level==='normal'?'Routine':'Awaiting model';
+  /**
+   * Builds the coloured label for an assessment's level.
+   *
+   * @param {object} a The guidance returned with an analysis.
+   * @returns {string} HTML.
+   */
   const badgeHtml=(a)=>`<span class="status status-${a?.level==='inspect'?'error':a?.level==='observe'?'warning':a?.level==='normal'?'ready':'muted'}">${escape(stateText(a))}</span>`;
+  /**
+   * Whether the vision and audio models are ready, refreshed from the server.
+   */
   let modelStatus = {vision:{status:'not_configured'}, audio:{status:'not_configured'}};
+  /**
+   * Live camera state: the webcam stream, timers, which camera is selected and the microphone stream.
+   */
   let liveStream=null, liveCamTimer=null, liveFrameBusy=false, liveSource=null, micStream=null;
+  /**
+   * Microphone state: recorder, timer, level meter and whether listening is on.
+   */
   let micRecorder=null, micTimer=null, micCtx=null, micAnalyser=null, micAnimation=null, micActive=false, micSegmentBusy=false;
+  /**
+   * The saved IP cameras returned by the server.
+   */
   let cameraInventory=[];
+  /**
+   * Asks the server whether the models are ready and shows it in the badge on the Live page.
+   */
   async function refreshModelStatus(){try{modelStatus=await api('/api/status');$('#liveModelBadge').textContent=[modelStatus.vision.status==='ready'?'Vision connected':'Vision not connected',modelStatus.audio.status==='ready'?'Audio connected':'Audio not connected'].join(' · ');$('#liveModelBadge').className=`status status-${modelStatus.vision.status==='ready'||modelStatus.audio.status==='ready'?'ready':'warning'}`;}catch{}}
   setInterval(()=>{if($('#page-live')&&!$('#page-live').classList.contains('hidden'))refreshModelStatus()}, 25000);
   setInterval(()=>{$('#liveClock').textContent=clock()},1000);
-  // Connect browsers to real hardware; inference is a separate, model-gated step.
+  /**
+   * Cameras and the microphone.
+   */
+  /**
+   * Loads the saved IP cameras into the camera drop-down and the list under "IoT / IP cameras".
+   */
   async function listCameras(){
     try{
       const data=await api('/api/cameras');cameraInventory=data.devices;
@@ -93,6 +211,9 @@
       $('#pcCameraSelect').disabled=select.value!=='webcam';
     }catch(err){note('Camera setup error: '+err.message)}
   }
+  /**
+   * Fills the PC camera drop-down with the cameras the browser can see.
+   */
   async function enumeratePcCameras(){
     if(!navigator.mediaDevices?.enumerateDevices)return;
     const devices=await navigator.mediaDevices.enumerateDevices();
@@ -100,18 +221,27 @@
     $('#pcCameraSelect').innerHTML='<option value="">Default camera</option>'+opts.map((d,i)=>`<option value="${escape(d.deviceId)}">${escape(d.label || `Camera ${i+1}`)}</option>`).join('');
   }
   $('#cameraSource').addEventListener('change',()=>{$('#pcCameraSelect').disabled=$('#cameraSource').value!=='webcam'});
+  /**
+   * Add camera form: saves a local network camera (the server checks the address is private).
+   */
   $('#addCameraForm').addEventListener('submit',async e=>{
     e.preventDefault();try{
       await post('/api/cameras',{name:$('#iotName').value,url:$('#iotUrl').value,pen_id:$('#iotPen').value});
       $('#iotName').value='';$('#iotUrl').value='';await listCameras();note('Local camera added. Choose it from Camera source.');
     }catch(err){note('Could not add camera: '+err.message)}
   });
+  /**
+   * Removes a saved IP camera after confirmation.
+   */
   $('#cameraList').addEventListener('click',async e=>{
     const id=e.target.closest('button')?.dataset.cameraDelete;if(!id)return;
     if(!confirm('Remove this camera from PigSense?'))return;
     if(liveSource===id)stopCamera();
     try{await api('/api/cameras/'+encodeURIComponent(id),{method:'DELETE'});await listCameras()}catch(err){note('Removal failed: '+err.message)}
   });
+  /**
+   * Stops the live camera, any clip recording and the clip analysis, and returns the screen to "No camera connected".
+   */
   function stopCamera(){
     stopLiveClips();
     clearInterval(liveCamTimer);liveCamTimer=null;
@@ -121,6 +251,10 @@
     $('#cameraOffline').classList.remove('hidden');$('#cameraStart').disabled=false;$('#cameraStop').disabled=true;
     $('#liveSnapshot').disabled=true;$('#liveClipNow').disabled=true;$('#iotAudioSample').disabled=true;$('#liveTag').textContent='◉ CAMERA OFFLINE';
   }
+  /**
+   * Starts the chosen camera (webcam or IP camera) and, if the vision model is ready and automatic
+   * analysis is ticked, starts recording clips.
+   */
   async function startCamera(){
     stopCamera();const source=$('#cameraSource').value;
     if(source==='webcam'){
@@ -146,6 +280,12 @@
   }
   $('#cameraStart').addEventListener('click',startCamera);
   $('#cameraStop').addEventListener('click',stopCamera);
+  /**
+   * Captures the current camera picture as a JPEG file (at most 960 pixels wide).
+   *
+   * @returns {Promise<File>} The picture.
+   * @throws {Error} If the camera has no picture ready yet.
+   */
   async function imageFileFromCamera(){
     const element=liveSource==='webcam'?$('#liveVideo'):$('#ipCameraFrame');
     const w=liveSource==='webcam'?element.videoWidth:element.naturalWidth;
@@ -156,10 +296,23 @@
     const blob=await new Promise((resolve,reject)=>canvas.toBlob(b=>b?resolve(b):reject(new Error('Could not capture camera frame')),'image/jpeg',.82));
     return new File([blob],`camera-${Date.now()}.jpg`,{type:'image/jpeg'});
   }
+  /**
+   * Sends a file to be analysed under the Live page's pen name.
+   *
+   * @param {File} file The picture, video clip or sound.
+   * @param {string} type "image", "video" or "audio".
+   * @returns {Promise<object>} The server's answer (result, assessment, alert).
+   */
   async function inferenceFile(file, type){
     const form=new FormData();form.append('file',file);form.append('media_type',type);form.append('pen_id',$('#livePen').value.trim()||'Pen 01');
     return api('/api/analyze',{method:'POST',body:form});
   }
+  /**
+   * Shows the farmer guidance for a single-frame or sound analysis in the result box.
+   *
+   * @param {object} data The server's answer.
+   * @param {string} type "audio" or "vision".
+   */
   function showLiveResult(data, type){
     if(type==='audio'){showLiveAudio(data);return}
     const a=data.assessment;
@@ -168,6 +321,11 @@
       `<div class="microcopy">${escape(origin)} · ${new Date().toLocaleTimeString()} · ${data.status==='completed'?'AI model response':'No model prediction'}</div>`+
       (data.status==='completed'?adviceHtml(a):'<div class="hint-strip">Connect the corresponding model to produce state assessments.</div>');
   }
+  /**
+   * Counts the pigs in one frame of the live camera.
+   *
+   * @param {boolean} manual True when the person clicked the button, so feedback is always shown.
+   */
   async function snapshotAndInfer(manual){
     if(!liveSource||liveFrameBusy)return;
     if(!manual && modelStatus.vision.status!=='ready')return;
@@ -181,30 +339,64 @@
   }
   $('#liveSnapshot').addEventListener('click',()=>snapshotAndInfer(true));
 
-  // ---- Live clips: the camera is recorded in back-to-back clips and each clip goes through exactly the same analysis as an
-  // upload (detect, track, behaviour, activity budget, fusion rules, event summary). The microphone's clips (below) go to the
-  // same pen, so a clip and a sound heard in the same moment fuse into one window.
+  /**
+   * ---- Live clips: the camera is recorded in back-to-back clips and each one is analysed like an upload.
+   */
+  /**
+   * The shared panel builders exported by `app.js`.
+   */
   const UI=()=>window.PigSenseUI;
+  /**
+   * State of the clip recording and analysis: current recorder, timers, clip length, the clip waiting its turn
+   * and counts of analysed and skipped clips.
+   */
   const live={recorder:null,timer:null,tick:null,start:0,len:15,running:false,once:false,discard:false,busy:false,pending:null,url:null,ipCanvas:null,ipTimer:null,count:0,skipped:0};
+  /**
+   * Writes seconds as minutes:seconds.
+   *
+   * @param {number} s Seconds.
+   * @returns {string} For example "0:15".
+   */
   const mmss=s=>`${Math.floor(s/60)}:${String(Math.floor(s%60)).padStart(2,'0')}`;
+  /**
+   * The label shown on the live picture while no clip is being recorded.
+   *
+   * @returns {string} The label text.
+   */
   const liveIdleTag=()=>'● LIVE CAMERA · '+(liveSource==='webcam'?'PC / USB':'IP / IOT');
+  /**
+   * Gives the stream to record clips from. A webcam is recorded directly. An IP camera arrives as
+   * pictures, so they are drawn onto a hidden canvas and the canvas is recorded.
+   *
+   * @returns {MediaStream|null} The stream, or null if the camera has no picture yet.
+   */
   function liveCaptureStream(){
     if(liveSource==='webcam')return liveStream;
     const img=$('#ipCameraFrame');if(!img.naturalWidth)return null;   // an IP camera arrives as pictures: draw them and record the canvas
     if(!live.ipCanvas){live.ipCanvas=document.createElement('canvas');live.ipTimer=setInterval(()=>{const c=live.ipCanvas,i=$('#ipCameraFrame');if(!c||!i.naturalWidth)return;c.width=i.naturalWidth;c.height=i.naturalHeight;c.getContext('2d').drawImage(i,0,0)},100);}
     return live.ipCanvas.captureStream(10);
   }
+  /**
+   * Starts recording and analysing clips one after another.
+   */
   function startLiveClips(){
     if(live.running||!liveSource)return;
     if(!window.MediaRecorder){note('This browser cannot record the camera. Use AI Analysis and upload a video.');return}
     live.running=true;live.once=false;recordLiveClip();
   }
+  /**
+   * Stops clip recording and drops any clip waiting for analysis.
+   */
   function stopLiveClips(){
     live.running=false;live.once=false;clearTimeout(live.timer);clearInterval(live.tick);live.timer=live.tick=null;
     clearInterval(live.ipTimer);live.ipTimer=null;live.ipCanvas=null;
     if(live.recorder&&live.recorder.state==='recording'){live.discard=true;live.recorder.stop();}
     live.pending=null;
   }
+  /**
+   * Records one clip of the chosen length. When it ends, the next clip starts at once (if still running)
+   * and the finished clip is queued for analysis alongside it.
+   */
   function recordLiveClip(){
     if(!live.running||!liveSource||live.recorder)return;
     const stream=liveCaptureStream();if(!stream){setTimeout(recordLiveClip,500);return}
@@ -225,10 +417,21 @@
     live.tick=setInterval(()=>{$('#liveTag').textContent=`● LIVE · RECORDING CLIP ${mmss((Date.now()-live.start)/1000)} / ${mmss(live.len)}`},500);
     live.timer=setTimeout(()=>{if(rec.state==='recording')rec.stop()},live.len*1000);
   }
+  /**
+   * Analyses a finished clip now, or keeps it waiting if a clip is still being analysed.
+   * Analysis is slower than recording, so only the newest waiting clip is kept and older ones are skipped.
+   *
+   * @param {File} file The recorded clip.
+   */
   function queueLiveClip(file){
     if(live.busy){if(live.pending)live.skipped++;live.pending=file;return}   // analysis is slower than recording: keep only the newest waiting clip
     analyseLiveClip(file);
   }
+  /**
+   * Sends a clip to be analysed, shows the result, then analyses the clip that was waiting (if any).
+   *
+   * @param {File} file The recorded clip.
+   */
   async function analyseLiveClip(file){
     live.busy=true;
     try{
@@ -237,6 +440,13 @@
     }catch(err){note('Clip analysis failed: '+err.message)}
     finally{live.busy=false;if(live.pending){const f=live.pending;live.pending=null;analyseLiveClip(f)}}
   }
+  /**
+   * Shows a clip's result: summary line, the clip with tracked boxes over it, alert rules, event summary,
+   * activity budget and the longest-followed pigs.
+   *
+   * @param {File} file The clip, played back in the result.
+   * @param {object} data The server's answer.
+   */
   function renderLiveClip(file,data){
     const U=UI(),r=data.result||{},m=r.metrics||{};
     if(live.url)URL.revokeObjectURL(live.url);live.url=URL.createObjectURL(file);
@@ -251,25 +461,43 @@
     U.attachTrackOverlay(video,$('#liveResult canvas'),r.detections);
     U.hydrateSummaryProvider();
   }
-  // A sound heard through the microphone: its valence, and the event summary that now holds both video and sound.
+  /**
+   * A sound heard through the microphone: shows its result and refreshes the summary, which now holds
+   * both the video and the sound.
+   */
+  /**
+   * Shows the sound result and updates the event summary and alert rules on screen.
+   *
+   * @param {object} data The server's answer for the sound.
+   */
   function showLiveAudio(data){
     const U=UI(),r=data.result||{},m=r.metrics||{};
     const ok=r.status==='completed';
-    $('#liveAudio').innerHTML=`<div class="sound-strip"><strong>Sound ${new Date().toLocaleTimeString()}</strong><br>${escape(ok?(r.summary||'Analysed'):(r.message||r.summary||'No model prediction'))}</div>`;
+    $('#liveAudio').innerHTML=`<div class="sound-strip"><strong>Sound ${new Date().toLocaleTimeString()}</strong><br>${escape(ok?(r.summary||'Analysed'):(r.message||r.summary||'No model prediction'))}</div>${ok&&U&&r.spectrogram?U.spectrogramPanel(r.spectrogram,null,''):''}`;
+    if(U)U.paintSpectrograms($('#liveAudio'));
     const card=$('#liveResult .summary-card'),rule=$('#liveResult .rule-strip');
     if(ok&&r.event_summary&&U){if(card)card.outerHTML=U.summaryPanel(r.event_summary);if(rule&&U.fusionPanel(m))rule.outerHTML=U.fusionPanel(m);U.hydrateSummaryProvider()}
   }
+  /**
+   * "Record and analyse a clip now" button: ends the clip being recorded, or records a single clip.
+   */
   $('#liveClipNow').addEventListener('click',()=>{
     if(!liveSource)return;
     if(live.recorder?.state==='recording'){live.recorder.stop();return}   // finish the clip being recorded now
     live.once=!live.running;live.running=true;recordLiveClip();
   });
+  /**
+   * Automatic analysis tick box: starts or stops continuous clip recording.
+   */
   $('#liveAuto').addEventListener('change',()=>{
     if(!liveSource)return;
     if($('#liveAuto').checked&&modelStatus.vision.status==='ready')startLiveClips();
     else{live.running=false;if(!live.recorder)$('#liveTag').textContent=liveIdleTag()}
   });
 
+  /**
+   * "Capture IP camera audio" button: records seven seconds from the camera's microphone and analyses it.
+   */
   $('#iotAudioSample').addEventListener('click',async()=>{
     if(!liveSource || liveSource==='webcam')return;
     $('#iotAudioSample').disabled=true;$('#iotAudioSample').textContent='◎ Capturing 7 seconds...';
@@ -284,6 +512,9 @@
     finally{$('#iotAudioSample').disabled=!liveSource||liveSource==='webcam';$('#iotAudioSample').textContent='◎ Capture IP camera audio (7s)'}
   });
 
+  /**
+   * Draws the microphone's live sound wave on the small canvas. Runs on every animation frame while listening.
+   */
   function drawMicWave(){
     const canvas=$('#micWave'),c=canvas.getContext('2d'),w=canvas.width,h=canvas.height;c.fillStyle='#edf7f1';c.fillRect(0,0,w,h);
     c.strokeStyle='#3a9773';c.lineWidth=2;c.beginPath();
@@ -292,6 +523,9 @@
     for(let i=0;i<data.length;i++){const x=i/(data.length-1)*w;const y=h/2+(data[i]-128)/128*(h*.75);if(!i)c.moveTo(x,y);else c.lineTo(x,y)}
     c.stroke();micAnimation=requestAnimationFrame(drawMicWave);
   }
+  /**
+   * Records the microphone in seven-second clips, one after another. Each clip is analysed under the Live page's pen.
+   */
   function audioRecordingCycle(){
     if(!micActive || modelStatus.audio.status!=='ready'||micRecorder)return;
     const mime=MediaRecorder.isTypeSupported('audio/webm')?'audio/webm':MediaRecorder.isTypeSupported('audio/ogg')?'audio/ogg':'';
@@ -309,6 +543,10 @@
     };
     recorder.start();micTimer=setTimeout(()=>{if(recorder.state==='recording')recorder.stop()},7000);
   }
+  /**
+   * Starts listening: opens the microphone (voice processing off so animal sounds are not flattened),
+   * starts the wave display and, if the audio model is ready, the clip cycle.
+   */
   async function startMic(){
     if(!navigator.mediaDevices?.getUserMedia){note('Microphone requires localhost or HTTPS.');return}
     try{
@@ -324,6 +562,9 @@
       else note('Microphone active. Connect audio AI to analyze sound.');
     }catch(err){note('Microphone access denied/unavailable: '+err.message);stopMic()}
   }
+  /**
+   * Stops listening and releases the microphone.
+   */
   function stopMic(){
     micActive=false;clearTimeout(micTimer);
     if(micRecorder&&micRecorder.state==='recording')micRecorder.stop();micRecorder=null;
@@ -338,7 +579,9 @@
 
   document.querySelectorAll('[data-page="live"]').forEach(button=>button.addEventListener('click',()=>{refreshModelStatus();listCameras();enumeratePcCameras().catch(()=>{})}));
   document.querySelectorAll('[data-go="live"]').forEach(button=>button.addEventListener('click',()=>{refreshModelStatus();listCameras()}));
-  // Stop media when the tab becomes hidden to avoid unattended sensing or recording.
+  /**
+   * Safety: camera and microphone are switched off when the tab is hidden, so nothing records unattended.
+   */
   document.addEventListener('visibilitychange',()=>{if(document.hidden){if(micActive)stopMic();if(liveSource)stopCamera();}});
   window.addEventListener('beforeunload',()=>{stopCamera();stopMic()});
   refreshModelStatus();listCameras();drawMicWave();cancelAnimationFrame(micAnimation);micAnimation=null;

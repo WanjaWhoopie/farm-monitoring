@@ -1,3 +1,4 @@
+"""The detector threshold: 0.25 by default, settable with an environment variable, never silently wrong."""
 import pytest
 
 from custom_models import _detector

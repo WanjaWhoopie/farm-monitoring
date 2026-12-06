@@ -1,14 +1,22 @@
-"""Real vision adapter: detector -> greedy tracker -> behaviour model -> fusion rules.
+"""Vision adapter: turns an image or video upload into pig counts, behaviours and rule results.
 
-Enable with: PIGSENSE_VISION_ADAPTER=custom_models.vision_model
+The app calls `predict` for every image or video. The pipeline is:
 
-Image uploads get a detection count that feeds the count rule only (one frame has no motion,
-so no behaviour budget and no movement/rest/feeding evaluation).
-Video uploads get the full 7-behaviour activity budget and the movement/rest/count/feeding rules.
-See _fusion.py and _tracker.py for the real simplifications versus farm-monitoring's own pipeline.
+1. **Detect** pigs in each sampled frame (`_detector`).
+2. **Track** them from frame to frame so each pig keeps one id (`_tracker`).
+3. **Classify** what each pig is doing from its box (`_behaviour`).
+4. **Summarise** into a pen activity budget (the share of pig-time spent on each behaviour).
+5. **Check the rules** against the pen's history (`_fusion`) and build the event summary
+   (`_event_record`).
 
-Timing: boxes are sampled about every 0.5 REAL seconds (what the behaviour model was trained on).
-The file's frame rate is trusted unless one is chosen for the upload or PIGSENSE_SOURCE_FPS is set (see _video_timing).
+An image is one frame with no movement, so it only gives a pig count, which feeds the count rule. A
+video also gives the activity budget and so feeds the movement, rest, feeding and count rules.
+
+Timing: frames are sampled about every 0.5 real seconds, which is what the behaviour model was
+trained on. The file's own frame rate is trusted unless one is chosen for the upload or the
+`PIGSENSE_SOURCE_FPS` environment variable is set (see `_video_timing`).
+
+Enable it with the environment variable `PIGSENSE_VISION_ADAPTER=custom_models.vision_model`.
 """
 from __future__ import annotations
 
@@ -33,18 +41,37 @@ GUIDANCE_LABEL = {"movement": "low activity", "rest": "low activity", "feeding":
 
 
 def _pen_budget(behaviour: pd.Series) -> dict:
-    """Share of pig-time per behaviour: every predicted box (one pig in one sampled frame) counts once.
+    """Works out the pen's activity budget: the share of pig-time spent on each behaviour.
 
-    This is what farm-monitoring's scripts/detector_eval.py does for predicted tracks (value_counts
-    over all boxes) and what deploy/event_record.md calls "share of pig-time". Averaging per-track
-    shares instead gives a short fragment of a lost-and-refound pig the weight of a whole pig. Measured
-    on 2019_12_02/000208 (our tracker made 69 tracks for 8 pigs) that flipped the true activity
-    contrast with 2019_12_02/000005 the wrong way; pooling gets the direction right.
+    Every detected box (one pig in one sampled frame) counts once, and all boxes are pooled. Averaging
+    per track instead would let a short fragment of a lost-and-refound pig weigh as much as a whole
+    pig. On clip 2019_12_02/000208 the tracker made 69 tracks for 8 pigs, and per-track averaging
+    reversed the true activity difference between two clips; pooling keeps the right direction.
+
+    Args:
+        behaviour: The predicted behaviour name for every box.
+
+    Returns:
+        A dict with one share (0 to 1) for each of the seven behaviours, in reporting order. The
+        shares add up to 1.
     """
     return behaviour.value_counts(normalize=True).reindex(_behaviour.REPORTING_ORDER, fill_value=0.0).to_dict()
 
 
 def _events_for(fired: dict, severity: int, zscores: dict) -> list[dict]:
+    """Lists the rules that fired as events for the result.
+
+    A fired rule is a threshold decision, not a model probability, so events carry no confidence.
+
+    Args:
+        fired: Which rules fired, for example `{"count": True}`.
+        severity: Overall severity (0 to 3).
+        zscores: The z-scores that led to the decision.
+
+    Returns:
+        One event dict per fired rule, with a plain-language `label`, the `rule` name, the
+        `severity` and the `zscores`.
+    """
     events = []
     for rule, did_fire in fired.items():
         if did_fire:
@@ -55,6 +82,19 @@ def _events_for(fired: dict, severity: int, zscores: dict) -> list[dict]:
 
 
 def _analyze_image(path: Path, pen_id: str) -> dict:
+    """Counts the pigs in one picture and records the count for the pen.
+
+    One frame has no movement, so only `pigs_seen` goes into the pen's window. Only the count rule
+    can be checked from an image; the behaviour rules are left unchecked rather than guessed.
+
+    Args:
+        path: Image file.
+        pen_id: Pen name.
+
+    Returns:
+        The result dict: a summary line, one detection per pig (box and confidence), any rule
+        events, the event summary and metrics. `status` is "error" if the file cannot be read.
+    """
     img = cv2.imread(str(path))
     if img is None:
         return {"status": "error", "summary": "Could not read image file", "detections": [], "events": [], "metrics": {}}
@@ -66,24 +106,43 @@ def _analyze_image(path: Path, pen_id: str) -> dict:
     # can be evaluated from an image (the behaviour rules stay un-evaluated, not guessed).
     window, result = _fusion.merge_and_evaluate(pen_id, {"pigs_seen": float(len(boxes))})
     events = _events_for(result["fired"], result["severity"], result["zscores"])
-    base = "baseline established" if result["baseline_status"]["pigs_seen"] else "no pig-count baseline yet for this pen/hour"
     return {"status": "completed",
-            "summary": f"{len(boxes)} pig(s) detected in image (single frame: count rule only). Severity {result['severity']}; {base}.",
+            "summary": f"{len(boxes)} pig(s) seen in this image.",
             "detections": detections, "events": events,
             "event_summary": _event_record.summary_for_result(pen_id, window, result),
-            "metrics": {"pig_count": len(boxes), "severity": result["severity"],
+            "metrics": {"pig_count": len(boxes), "detector_threshold": _detector.default_conf(), "severity": result["severity"],
                        "fired_rules": [r for r, v in result["fired"].items() if v],
                        "windows_of_history": result["windows_of_history"],
                        "baseline_status": result["baseline_status"]}}
 
 
 def _check_fps(value: float, where: str) -> float:
+    """Checks that a frame rate is plausible.
+
+    Args:
+        value: Frames per second to check.
+        where: Name of the setting, used in the error message.
+
+    Returns:
+        `value`, unchanged.
+
+    Raises:
+        ValueError: If `value` is not above 0 and at most 240.
+    """
     if not 0 < value <= 240:
         raise ValueError(f"{where} must be between 0 and 240, got {value!r}")
     return value
 
 
 def _source_fps_override() -> float | None:
+    """Reads the optional `PIGSENSE_SOURCE_FPS` setting.
+
+    Returns:
+        The frame rate to use for every upload, or None when the variable is empty or unset.
+
+    Raises:
+        ValueError: If the variable is set but is not a number between 0 and 240.
+    """
     raw = os.environ.get("PIGSENSE_SOURCE_FPS", "").strip()
     if not raw:
         return None
@@ -95,14 +154,27 @@ def _source_fps_override() -> float | None:
 
 
 def _video_timing(path: Path, requested: float | None = None) -> tuple[float, str, float]:
-    """(fps used for real time, where it came from, fps the file reports).
+    """Decides what frame rate to trust for a video.
 
-    The behaviour model was trained on boxes 0.5 s apart in REAL time, and speed is pixels per
-    real second. The Edinburgh dataset files claim 30 fps but were captured at about 6.04 fps, so
-    trusting the file spaces samples 5x too far apart and inflates speed. A camera that writes its
-    true frame rate needs nothing; mislabelled footage needs a frame rate chosen for the upload (the
-    "Frame rate of this recording" control) or PIGSENSE_SOURCE_FPS for every upload (6.04 for that
-    dataset). Priority: this upload, then the environment setting, then the file.
+    The behaviour model was trained on boxes 0.5 seconds apart in real time, and speed is measured
+    in pixels per real second. The Edinburgh dataset files claim 30 fps but were recorded at about
+    6.04 fps, so trusting the file would space samples five times too far apart and inflate speed.
+    A camera that writes its true frame rate needs nothing. Mislabelled footage needs a frame rate
+    chosen for that upload (the "Frame rate of this recording" control) or `PIGSENSE_SOURCE_FPS`.
+
+    The order of preference is: the rate chosen for this upload, then the environment setting, then
+    the frame timestamps (for browser recordings), then the file's own rate, then `DEFAULT_FPS`.
+
+    Args:
+        path: Video file.
+        requested: Frame rate chosen for this upload, if any.
+
+    Returns:
+        A tuple of the frame rate to use for real time, a short text saying where it came from, and
+        the frame rate the file itself reports.
+
+    Raises:
+        ValueError: If `requested` is not between 0 and 240.
     """
     cap = cv2.VideoCapture(str(path))
     file_fps = float(cap.get(cv2.CAP_PROP_FPS) or 0.0)
@@ -123,15 +195,32 @@ TIMESTAMP_SOURCE = "timestamps in the file (browser recording)"
 
 
 def _uses_timestamps(path: Path, file_fps: float) -> bool:
-    """Browser recordings (MediaRecorder .webm) have no fixed frame rate: the header says 1000 fps while
-    the frames arrive at an irregular ~15-30 per second. Counting frames would sample once per 500
-    frames, so these files are sampled by each frame's own timestamp instead. Any file with a
-    missing or impossible header rate is treated the same way."""
+    """Says whether a video should be sampled by frame timestamps instead of by counting frames.
+
+    Browser recordings (.webm made by the camera recorder) have no fixed frame rate. Their header says
+    1000 fps while frames arrive irregularly at about 15 to 30 per second, so counting frames would
+    sample about once every 500 frames. Such files are sampled by each frame's own timestamp. A file
+    whose header rate is missing or impossible is treated the same way.
+
+    Args:
+        path: Video file.
+        file_fps: Frame rate reported by the file header.
+
+    Returns:
+        True if timestamps should be used.
+    """
     return path.suffix.lower() == ".webm" or not 0 < file_fps <= 240
 
 
 def _measure_fps(path: Path) -> float:
-    """Average frame rate from the frame timestamps (for reporting only)."""
+    """Measures a video's average frame rate from its frame timestamps (used for reporting only).
+
+    Args:
+        path: Video file.
+
+    Returns:
+        Frames per second, or `DEFAULT_FPS` if the file has too few frames or no timestamps.
+    """
     cap = cv2.VideoCapture(str(path))
     frames, last = 0, 0.0
     while cap.grab():
@@ -142,11 +231,22 @@ def _measure_fps(path: Path) -> float:
 
 
 def _sample_frames(path: Path, target_hz: float, fps: float, file_fps: float, by_time: bool = False):
-    """Yield (real seconds, playback seconds, frame) about target_hz times per real second.
+    """Picks about `target_hz` frames per real second from a video and hands them over one by one.
 
-    Real seconds (idx / fps) feed speed and the behaviour features. Playback seconds
-    (idx / file_fps) are what a browser's video.currentTime shows, so the UI overlay stays in
-    sync even when fps is overridden. With by_time the frame's own timestamp is both (browser recordings).
+    Two clocks are returned for each frame. Real seconds (frame number divided by `fps`) feed speed
+    and the behaviour features. Playback seconds (frame number divided by `file_fps`) match what a
+    browser's video player shows, so the boxes drawn over the playing video stay in sync even when
+    the frame rate was overridden. With `by_time`, the frame's own timestamp is used for both.
+
+    Args:
+        path: Video file.
+        target_hz: Samples wanted per real second (2 means one every half second).
+        fps: Frame rate to treat as real time.
+        file_fps: Frame rate the file reports (for the playback clock).
+        by_time: Sample by frame timestamps instead of by frame count (browser recordings).
+
+    Yields:
+        Tuples of (real seconds, playback seconds, frame resized to 1280x720).
     """
     cap = cv2.VideoCapture(str(path))
     if by_time:
@@ -176,6 +276,23 @@ def _sample_frames(path: Path, target_hz: float, fps: float, file_fps: float, by
 
 
 def _analyze_video(path: Path, pen_id: str, requested_fps: float | None = None) -> dict:
+    """Runs the full pipeline on a video and records the result for the pen.
+
+    Samples frames, detects and tracks pigs, predicts a behaviour for every box, builds the pen's
+    activity budget and the per-pig track table, then merges the numbers into the pen's window and
+    checks the rules. Each box carries its playback time so the page can draw it over the video.
+
+    Args:
+        path: Video file.
+        pen_id: Pen name.
+        requested_fps: Frame rate chosen for this upload, if any (see `_video_timing`).
+
+    Returns:
+        The result dict: a summary line, a detection per pig per sampled frame (capped at
+        `MAX_DETECTIONS`), rule events, the event summary and metrics including the activity
+        `budget`, the `tracks` table and the timing used. If no pig is found in any frame the result
+        says so and nothing is recorded for the pen.
+    """
     fps, fps_source, file_fps = _video_timing(path, requested_fps)
     by_time = fps_source == TIMESTAMP_SOURCE
     sample_interval_s = 1.0 / SAMPLE_HZ if by_time else max(1, round(fps / SAMPLE_HZ)) / fps
@@ -193,7 +310,7 @@ def _analyze_video(path: Path, pen_id: str, requested_fps: float | None = None) 
                         "track_id": tid, "x": x1, "y": y1, "width": x2 - x1, "height": y2 - y1, "score": score})
     if not rows:
         return {"status": "completed", "summary": "No pigs detected in any sampled frame",
-                "detections": [], "events": [], "metrics": {"pig_count": 0, "frames_sampled": frame_count}}
+                "detections": [], "events": [], "metrics": {"pig_count": 0, "frames_sampled": frame_count, "detector_threshold": _detector.default_conf()}}
     df = pd.DataFrame(rows)
     feats = _behaviour.build_features(df)
     pred = _behaviour.predict_behaviour(feats)
@@ -226,15 +343,11 @@ def _analyze_video(path: Path, pen_id: str, requested_fps: float | None = None) 
                    "box": [round(float(r.x), 1), round(float(r.y), 1), round(float(r.x + r.width), 1), round(float(r.y + r.height), 1)]}
                   for r in df.itertuples()][:MAX_DETECTIONS]
     events = _events_for(result["fired"], result["severity"], result["zscores"])
-    thin_baseline = [f for f, enough in result["baseline_status"].items() if not enough]
-    note = (f"baseline not yet established for: {', '.join(thin_baseline)} (need more history at this hour of day)"
-            if thin_baseline else "baseline established for all fields")
     return {"status": "completed",
-            "summary": f"Tracked {len(tracks)} pig(s) across {frame_count} sampled frames; 7-behaviour budget computed; "
-                       f"severity {result['severity']}. {note}",
+            "summary": f"Followed {len(tracks)} pig(s) over {frame_count} sampled frames and worked out the pen's activity.",
             "detections": detections, "events": events,
             "event_summary": _event_record.summary_for_result(pen_id, window, result),
-            "metrics": {"pig_count": round(pigs_seen, 2), "motion_px_s": round(motion_px_s, 1),
+            "metrics": {"pig_count": round(pigs_seen, 2), "detector_threshold": _detector.default_conf(), "motion_px_s": round(motion_px_s, 1),
                        "source_fps": round(fps, 2), "fps_source": fps_source,
                        "sample_interval_s": round(sample_interval_s, 2),
                        "budget": {k: round(v, 3) for k, v in budget.items()}, "severity": result["severity"],
@@ -244,6 +357,18 @@ def _analyze_video(path: Path, pen_id: str, requested_fps: float | None = None) 
 
 
 def predict(path: Path, media_type: str, pen_id: str = "unknown", options: dict | None = None) -> dict:
+    """Analyses an image or a video. This is the function the app calls.
+
+    Args:
+        path: The uploaded file.
+        media_type: "image" or "video".
+        pen_id: Name of the pen the file came from. Windows and history are kept per pen.
+        options: Optional settings. `source_fps` sets the frame rate to trust for a video.
+
+    Returns:
+        A result dict (see `_analyze_image` and `_analyze_video`). Errors are returned, not raised:
+        `status` "error" with the reason in `message`.
+    """
     try:
         if media_type == "image":
             return _analyze_image(path, pen_id)

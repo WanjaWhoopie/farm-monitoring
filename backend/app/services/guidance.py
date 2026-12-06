@@ -1,5 +1,12 @@
-"""Conservative welfare screening guidance; no veterinary diagnosis."""
+"""Turns a model result into plain advice for the farmer, with a level of concern.
+
+Each kind of finding (low activity, fewer pigs than expected, feeder problem, ...) has a ready-written
+title, reason and short list of things to check. The wording is cautious on purpose: it is screening
+guidance that says "go and look", never a veterinary diagnosis. A pig detector alone cannot prove a
+pig is healthy, so a plain count is never reported as "normal health".
+"""
 from __future__ import annotations
+# Advice text for each kind of finding: level (normal, observe, inspect or urgent), title, reason, actions.
 GUIDANCE = {
     "normal": {
         "level": "normal", "title": "No concerning event reported",
@@ -59,7 +66,24 @@ GUIDANCE = {
 
 
 def guidance_for(result: dict, media_type: str) -> dict:
-    """Conservative action guidance from model-reported labels, not diagnostic inference."""
+    """Chooses the advice that fits what a model reported.
+
+    It reads the labels of the result's events and detections (ignoring ones with a confidence under
+    0.55) and looks for key words such as "fewer pigs" or "low activity". The first kind that matches
+    wins, in order: distress, cough, heat, crowding, inactive, pig count, feeder. Next the alert rules'
+    own verdict is used: severity 0 on a pen with history gives "Nothing unusual", and a pen with no
+    history gives "Alert rules not checked yet". Labels that only say "normal behavior" give the
+    "normal" advice. Anything else is "not assessed", because object detection alone cannot
+    establish health.
+
+    Args:
+        result: The model result dict.
+        media_type: "image", "video" or "audio" (currently unused; kept for the same call signature).
+
+    Returns:
+        A dict with `level`, `kind`, `title`, `reason` and `actions`, plus `provenance` saying where
+        the advice came from. If the model did not complete, `level` is "unknown".
+    """
     if result.get("status") != "completed":
         return {"level": "unknown", "kind": "unknown", "title": "No AI assessment available",
                 "reason": "An AI model has not produced a completed prediction for this sample.",
@@ -88,16 +112,30 @@ def guidance_for(result: dict, media_type: str) -> dict:
     ]:
         if any(t in text for t in terms):
             return {**GUIDANCE[kind], "kind": kind, "provenance": "model", "requires_confirmation": True}
+    # The alert rules compare this window with the pen's normal. Their verdict is the model output here.
+    metrics = result.get("metrics") or {}
+    if isinstance(metrics.get("severity"), int):
+        baseline = metrics.get("baseline_status")
+        checked = any(baseline.values()) if isinstance(baseline, dict) else (metrics.get("windows_of_history") or 0) > 0
+        if checked and metrics["severity"] == 0:
+            return {**GUIDANCE["normal"], "title": "Nothing unusual for this pen",
+                    "reason": "The alert rules compared this window with the pen's normal and none of them fired.",
+                    "kind": "normal", "provenance": "model", "requires_confirmation": True}
+        if not checked:
+            return {"level": "unknown", "kind": "unassessed", "title": "Alert rules not checked yet",
+                    "reason": "This pen has no history of normal days to compare with, so the rules cannot judge it.",
+                    "actions": ["Keep analysing this pen for a few days, or set PIGSENSE_AUTO_SEED_BASELINE=1 for a demo."],
+                    "provenance": "model", "requires_confirmation": True}
     # A pig detector is NOT a health classifier. Do not imply health from object counts.
     if any(t in text for t in ("normal behavior", "healthy state", "routine activity")):
         return {**GUIDANCE["normal"], "kind": "normal", "provenance": "model", "requires_confirmation": True}
     return {"level": "unknown", "kind": "unassessed", "title": "Animal state not assessed",
-            "reason": "The model has not reported a recognized welfare or behavior classification. Object detection alone cannot establish health.",
-            "actions": ["Use direct farm observations to assess animal welfare.",
-                        "Connect a model that reports meaningful behavior or sound events to enable screening guidance."],
+            "reason": "Pig counts and boxes alone cannot show whether the pigs are well.",
+            "actions": ["Check the pigs directly.", "Run the analysis again with a video, which also gives activity and alert rules."],
             "provenance": "model", "requires_confirmation": True}
 
 
+# Simulated scenarios for the demo routes in monitoring.py. They are not model output.
 DEMO_SCENARIOS = [
     {"key": "baseline", "kind": "normal", "label": "Routine activity", "count": 6, "sound": 19,
      "activity": 72, "description": "Pigs moving and feeding normally in a simulated pen."},

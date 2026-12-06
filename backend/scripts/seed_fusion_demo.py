@@ -3,8 +3,9 @@
 This only calls _fusion.seed_demo_baseline (see that function's docstring) -- it writes
 synthetic NORMAL windows, never a fabricated anomaly. Whether a rule then fires depends
 entirely on what a real image/video/audio upload's real model output looks like, same as the
-in-app "Seed demo baseline" button on the AI Analysis page. This script is just a terminal
-shortcut for the same action; it is not a separate or more powerful mechanism.
+automatic seeding the app does for a new pen when PIGSENSE_AUTO_SEED_BASELINE is on. This script
+is just a terminal shortcut for the same action (and for re-seeding a pen); it is not a separate
+or more powerful mechanism.
 
 Usage, from backend/:
     python scripts/seed_fusion_demo.py --pen "Demo Pen A"

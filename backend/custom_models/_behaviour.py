@@ -1,8 +1,13 @@
-"""Box-geometry behaviour model: 9 features per box, then the HistGradientBoostingClassifier ONNX.
+"""Guesses what each pig is doing (eating, sleeping, walking, ...) from the shape and movement of its box.
 
-Feature formulas and the alphabetical-vs-reporting class order mismatch are from
-backend/models/behaviour/config.json, which mirrors farm-monitoring's
-scripts/activity_budget.py build_features() exactly. See that config.json for the full spec.
+The model never looks at the pig's pixels. For every tracked box it works out nine numbers (where the
+pig is, how big and how wide its box is, how fast it moves, how close the nearest pig is and how
+much the boxes overlap) and feeds them to a gradient-boosted decision-tree model exported to ONNX.
+It returns a probability for each of seven behaviours.
+
+The feature formulas, and the fact that the model's class order differs from the order the app
+reports, are defined in `backend/models/behaviour/config.json`, which mirrors the research code
+`scripts/activity_budget.py` (`build_features`). Keep the two in step.
 """
 from __future__ import annotations
 
@@ -22,12 +27,26 @@ REPORTING_ORDER = ["sleep", "investigating", "eat", "standing", "lying", "walk",
 
 @lru_cache(maxsize=1)
 def _session_and_config() -> tuple[ort.InferenceSession, dict]:
+    """Loads the ONNX model and its feature list once and reuses them.
+
+    Returns:
+        The ONNX Runtime session and the parsed `config.json` that sits beside the model file.
+    """
     cfg = json.loads((BEHAVIOUR_DIR / "config.json").read_text())
     sess = ort.InferenceSession(str(BEHAVIOUR_DIR / cfg["files"]["onnx"]), providers=["CPUExecutionProvider"])
     return sess, cfg
 
 
 def _pair_iou(boxes_xywh: np.ndarray) -> np.ndarray:
+    """Computes how much each box overlaps every other box in the same frame.
+
+    Args:
+        boxes_xywh: Boxes as an array of shape (N, 4), each row (x, y, width, height) in pixels.
+
+    Returns:
+        An (N, N) array of overlap values (intersection over union, 0 to 1). The diagonal is 1
+        because a box fully overlaps itself; callers zero it out.
+    """
     x, y, w, h = boxes_xywh[:, 0], boxes_xywh[:, 1], boxes_xywh[:, 2], boxes_xywh[:, 3]
     x1, y1, x2, y2 = x, y, x + w, y + h
     xx1 = np.maximum(x1[:, None], x1[None, :]); yy1 = np.maximum(y1[:, None], y1[None, :])
@@ -38,10 +57,24 @@ def _pair_iou(boxes_xywh: np.ndarray) -> np.ndarray:
 
 
 def build_features(rows: pd.DataFrame, half_window: int = 2) -> pd.DataFrame:
-    """rows: one row per (track_id, frame) with x, y, width, height, elapsed_seconds, frame.
+    """Works out the nine behaviour features for every tracked box.
 
-    Mirrors farm-monitoring's activity_budget.build_features for live, single-clip input
-    (one camera, no clip_id grouping needed).
+    The features are: position of the box centre (`cx`, `cy`), box size (`w`, `h`, `log_area`), box
+    shape (`aspect`), the pig's speed (`speed_px_s`, from where its centre was a couple of samples
+    earlier and later), the distance to the nearest other pig (`nearest_pig_px`) and the largest
+    overlap with another pig's box (`max_overlap_other`). Positions and sizes are divided by the
+    1280x720 frame size, so frames must be resized to that size before detection.
+
+    This mirrors `build_features` in the research code for a single clip from one camera.
+
+    Args:
+        rows: One row per pig per sampled frame, with columns `track_id`, `frame`, `x`, `y`,
+            `width`, `height` (box, in pixels) and `elapsed_seconds` (time of the frame).
+        half_window: How many samples on each side of a box are used to measure speed.
+
+    Returns:
+        A DataFrame with the same index as `rows` and one column per feature. Speed is NaN where it
+        cannot be measured (a track with a single sample).
     """
     df = rows.reset_index(drop=True)
     f = pd.DataFrame(index=df.index)
@@ -80,7 +113,16 @@ def build_features(rows: pd.DataFrame, half_window: int = 2) -> pd.DataFrame:
 
 
 def predict_behaviour(rows: pd.DataFrame) -> pd.DataFrame:
-    """rows: output of build_features, or a frame with those columns already. Returns reporting-order probs."""
+    """Predicts a behaviour for every row of features.
+
+    Args:
+        rows: The output of `build_features`, or any DataFrame that already has the feature columns
+            listed in the model's `config.json`.
+
+    Returns:
+        A DataFrame with one row per input row: a `label` column (the most likely behaviour) and one
+        probability column per behaviour, in the order the app reports them (`REPORTING_ORDER`).
+    """
     sess, cfg = _session_and_config()
     names = [feat["name"] for feat in cfg["features"]]
     x = rows[names].to_numpy(np.float32)
