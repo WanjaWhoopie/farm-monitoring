@@ -1,4 +1,10 @@
-"""Project paths and settings. Environment variables override backend/.env."""
+"""Where things live on disk, and the app's basic limits.
+
+Defines the folders (frontend, `backend/data`, the uploads folder, the database file), the largest
+upload allowed and which file types each kind of recording may use. On import it also reads the
+optional `backend/.env` file (see `load_local_env`); a variable already set in the environment always
+wins over the file.
+"""
 from __future__ import annotations
 import os
 import re
@@ -11,13 +17,19 @@ DATA.mkdir(parents=True,exist_ok=True)
 UPLOADS = DATA / 'uploads'
 UPLOADS.mkdir(parents=True,exist_ok=True)
 DB_FILE = DATA / 'pigsense.db'
-MAX_BYTES = 100 * 1024 * 1024
+MAX_BYTES = 500 * 1024 * 1024
 SUPPORTED = {
   'image': {'.jpg','.jpeg','.png','.webp'},
   'video': {'.mp4','.mov','.webm'},
   'audio': {'.wav','.mp3','.m4a','.ogg','.webm'},
 }
 def load_local_env():
+    """Reads `backend/.env` and puts its `PIGSENSE_*` settings into the environment.
+
+    Lines look like `NAME=value`. Blank lines, comments and names that do not start with `PIGSENSE_`
+    are ignored, and surrounding quotes around a value are removed. A variable that is already set
+    in the environment is left alone. Does nothing if the file does not exist.
+    """
     file = ROOT / ".env"
     if not file.is_file():
         return

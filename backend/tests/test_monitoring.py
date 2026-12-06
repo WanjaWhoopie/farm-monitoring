@@ -8,6 +8,7 @@ from app.api import monitoring
 
 
 def fresh_client(tmp_path, monkeypatch):
+    """Builds a test client with an empty temporary database and uploads folder, with no models connected."""
     monkeypatch.setattr(storage, 'DB_FILE', tmp_path / 'test.sqlite')
     monkeypatch.setattr(server, 'UPLOADS', tmp_path / 'uploads')
     server.UPLOADS.mkdir(exist_ok=True)

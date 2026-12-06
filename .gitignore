@@ -10,3 +10,7 @@ backend/data/uploads/*
 !backend/data/uploads/.gitkeep
 backend/models/*
 !backend/models/.gitkeep
+!backend/models/README.md
+
+# Large demo footage is shared outside git
+demo/*.mp4

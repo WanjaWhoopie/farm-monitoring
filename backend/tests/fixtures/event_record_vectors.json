@@ -1,0 +1,423 @@
+{
+ "source": "farm-monitoring scripts/event_summary.py encode_binary on main, run on reports/deployability_2026-11-19/summaries_all_clips.jsonl plus 3 hand-made records",
+ "vectors": [
+  {
+   "record": {
+    "v": 1,
+    "pen": 1,
+    "t": 1572948000,
+    "win_min": 5,
+    "pigs_seen": null,
+    "budget": {
+     "sleep": 0.051,
+     "investigating": 0.35,
+     "eat": 0.032,
+     "standing": 0.078,
+     "lying": 0.218,
+     "walk": 0.218,
+     "drink": 0.053
+    },
+    "motion_px_s": null,
+    "audio": {
+     "calls": null,
+     "neg_valence": null
+    },
+    "flags": [],
+    "severity": 0,
+    "src": "clip 2019_11_05/000002"
+   },
+   "hex": "01012048c15d05000d59081438380e000000000059000000"
+  },
+  {
+   "record": {
+    "v": 1,
+    "pen": 1,
+    "t": 1572948000,
+    "win_min": 5,
+    "pigs_seen": null,
+    "budget": {
+     "sleep": 0.066,
+     "investigating": 0.311,
+     "eat": 0.053,
+     "standing": 0.287,
+     "lying": 0.057,
+     "walk": 0.221,
+     "drink": 0.006
+    },
+    "motion_px_s": null,
+    "audio": {
+     "calls": null,
+     "neg_valence": null
+    },
+    "flags": [],
+    "severity": 0,
+    "src": "clip 2019_11_05/000009"
+   },
+   "hex": "01012048c15d0500114f0e490f38020000000000ca000000"
+  },
+  {
+   "record": {
+    "v": 1,
+    "pen": 1,
+    "t": 1573466400,
+    "win_min": 5,
+    "pigs_seen": null,
+    "budget": {
+     "sleep": 0.152,
+     "investigating": 0.331,
+     "eat": 0.295,
+     "standing": 0.066,
+     "lying": 0.003,
+     "walk": 0.13,
+     "drink": 0.024
+    },
+    "motion_px_s": null,
+    "audio": {
+     "calls": null,
+     "neg_valence": null
+    },
+    "flags": [],
+    "severity": 0,
+    "src": "clip 2019_11_11/000016"
+   },
+   "hex": "01012031c95d050027544b110121060000000000d0000000"
+  },
+  {
+   "record": {
+    "v": 1,
+    "pen": 1,
+    "t": 1573466400,
+    "win_min": 5,
+    "pigs_seen": 8.2,
+    "budget": {
+     "sleep": 0.282,
+     "investigating": 0.307,
+     "eat": 0.0,
+     "standing": 0.15,
+     "lying": 0.0,
+     "walk": 0.214,
+     "drink": 0.047
+    },
+    "motion_px_s": 22.3,
+    "audio": {
+     "calls": null,
+     "neg_valence": null
+    },
+    "flags": [],
+    "severity": 0,
+    "src": "clip 2019_11_11/000028"
+   },
+   "hex": "01012031c95d0552484e002600370cdf0000000097000000"
+  },
+  {
+   "record": {
+    "v": 1,
+    "pen": 1,
+    "t": 1573466400,
+    "win_min": 5,
+    "pigs_seen": null,
+    "budget": {
+     "sleep": 0.123,
+     "investigating": 0.46,
+     "eat": 0.037,
+     "standing": 0.111,
+     "lying": 0.064,
+     "walk": 0.2,
+     "drink": 0.004
+    },
+    "motion_px_s": null,
+    "audio": {
+     "calls": null,
+     "neg_valence": null
+    },
+    "flags": [],
+    "severity": 0,
+    "src": "clip 2019_11_11/000036"
+   },
+   "hex": "01012031c95d05001f75091c1033010000000000c6000000"
+  },
+  {
+   "record": {
+    "v": 1,
+    "pen": 1,
+    "t": 1573812000,
+    "win_min": 5,
+    "pigs_seen": null,
+    "budget": {
+     "sleep": 0.077,
+     "investigating": 0.409,
+     "eat": 0.017,
+     "standing": 0.152,
+     "lying": 0.043,
+     "walk": 0.271,
+     "drink": 0.032
+    },
+    "motion_px_s": null,
+    "audio": {
+     "calls": null,
+     "neg_valence": null
+    },
+    "flags": [],
+    "severity": 0,
+    "src": "clip 2019_11_15/000033"
+   },
+   "hex": "01012077ce5d0500146804270b450800000000004b000000"
+  },
+  {
+   "record": {
+    "v": 1,
+    "pen": 1,
+    "t": 1574416800,
+    "win_min": 5,
+    "pigs_seen": 7.8,
+    "budget": {
+     "sleep": 0.093,
+     "investigating": 0.314,
+     "eat": 0.013,
+     "standing": 0.206,
+     "lying": 0.021,
+     "walk": 0.335,
+     "drink": 0.019
+    },
+    "motion_px_s": 24.9,
+    "audio": {
+     "calls": null,
+     "neg_valence": null
+    },
+    "flags": [],
+    "severity": 0,
+    "src": "clip 2019_11_22/000010"
+   },
+   "hex": "0101a0b1d75d054e18500335055505f90000000016000000"
+  },
+  {
+   "record": {
+    "v": 1,
+    "pen": 1,
+    "t": 1574935200,
+    "win_min": 5,
+    "pigs_seen": null,
+    "budget": {
+     "sleep": 0.118,
+     "investigating": 0.346,
+     "eat": 0.011,
+     "standing": 0.183,
+     "lying": 0.065,
+     "walk": 0.251,
+     "drink": 0.026
+    },
+    "motion_px_s": null,
+    "audio": {
+     "calls": null,
+     "neg_valence": null
+    },
+    "flags": [],
+    "severity": 0,
+    "src": "clip 2019_11_28/000113"
+   },
+   "hex": "0101a09adf5d05001e58032f114007000000000030000000"
+  },
+  {
+   "record": {
+    "v": 1,
+    "pen": 1,
+    "t": 1575280800,
+    "win_min": 5,
+    "pigs_seen": 8.0,
+    "budget": {
+     "sleep": 0.173,
+     "investigating": 0.191,
+     "eat": 0.205,
+     "standing": 0.106,
+     "lying": 0.125,
+     "walk": 0.15,
+     "drink": 0.051
+    },
+    "motion_px_s": 8.3,
+    "audio": {
+     "calls": null,
+     "neg_valence": null
+    },
+    "flags": [],
+    "severity": 0,
+    "src": "clip 2019_12_02/000005"
+   },
+   "hex": "0101a0e0e45d05502c31341b20260d5300000000dd000000"
+  },
+  {
+   "record": {
+    "v": 1,
+    "pen": 1,
+    "t": 1575280800,
+    "win_min": 5,
+    "pigs_seen": null,
+    "budget": {
+     "sleep": 0.058,
+     "investigating": 0.223,
+     "eat": 0.305,
+     "standing": 0.148,
+     "lying": 0.035,
+     "walk": 0.183,
+     "drink": 0.048
+    },
+    "motion_px_s": null,
+    "audio": {
+     "calls": null,
+     "neg_valence": null
+    },
+    "flags": [],
+    "severity": 0,
+    "src": "clip 2019_12_02/000208"
+   },
+   "hex": "0101a0e0e45d05000f394e26092f0c0000000000cf000000"
+  },
+  {
+   "record": {
+    "v": 1,
+    "pen": 1,
+    "t": 1575972000,
+    "win_min": 5,
+    "pigs_seen": null,
+    "budget": {
+     "sleep": 0.325,
+     "investigating": 0.165,
+     "eat": 0.078,
+     "standing": 0.114,
+     "lying": 0.045,
+     "walk": 0.272,
+     "drink": 0.0
+    },
+    "motion_px_s": null,
+    "audio": {
+     "calls": null,
+     "neg_valence": null
+    },
+    "flags": [],
+    "severity": 0,
+    "src": "clip 2019_12_10/000060"
+   },
+   "hex": "0101a06cef5d0500532a141d0b45000000000000dc000000"
+  },
+  {
+   "record": {
+    "v": 1,
+    "pen": 1,
+    "t": 1575972000,
+    "win_min": 5,
+    "pigs_seen": 9.1,
+    "budget": {
+     "sleep": 0.081,
+     "investigating": 0.15,
+     "eat": 0.144,
+     "standing": 0.329,
+     "lying": 0.0,
+     "walk": 0.288,
+     "drink": 0.008
+    },
+    "motion_px_s": 17.0,
+    "audio": {
+     "calls": null,
+     "neg_valence": null
+    },
+    "flags": [],
+    "severity": 0,
+    "src": "clip 2019_12_10/000078"
+   },
+   "hex": "0101a06cef5d055b15262554004902aa0000000002000000"
+  },
+  {
+   "record": {
+    "v": 1,
+    "pen": 3,
+    "t": 1575288000,
+    "win_min": 5,
+    "pigs_seen": 7.6,
+    "budget": {
+     "sleep": 0.03,
+     "investigating": 0.38,
+     "eat": 0.02,
+     "standing": 0.08,
+     "lying": 0.2,
+     "walk": 0.25,
+     "drink": 0.04
+    },
+    "motion_px_s": 41.2,
+    "audio": {
+     "calls": 17,
+     "neg_valence": 0.18
+    },
+    "flags": [
+     "movement",
+     "call",
+     "combined"
+    ],
+    "severity": 2,
+    "src": "x"
+   },
+   "hex": "0103c0fce45d054c0861051433400a9c01112e8d89000000"
+  },
+  {
+   "record": {
+    "v": 1,
+    "pen": 255,
+    "t": 1,
+    "win_min": 60,
+    "pigs_seen": 0,
+    "budget": {
+     "sleep": 0.03,
+     "investigating": 0.38,
+     "eat": 0.02,
+     "standing": 0.08,
+     "lying": 0.2,
+     "walk": 0.25,
+     "drink": 0.04
+    },
+    "motion_px_s": 0,
+    "audio": {
+     "calls": null,
+     "neg_valence": null
+    },
+    "flags": [
+     "count"
+    ],
+    "severity": 3,
+    "src": "x"
+   },
+   "hex": "01ff010000003c000861051433400a00000000d018000000"
+  },
+  {
+   "record": {
+    "v": 1,
+    "pen": 0,
+    "t": 4294967295,
+    "win_min": 15,
+    "pigs_seen": 8.0,
+    "budget": {
+     "sleep": 0.03,
+     "investigating": 0.38,
+     "eat": 0.02,
+     "standing": 0.08,
+     "lying": 0.2,
+     "walk": 0.25,
+     "drink": 0.04
+    },
+    "motion_px_s": 6553.5,
+    "audio": {
+     "calls": 255,
+     "neg_valence": 1.0
+    },
+    "flags": [
+     "movement",
+     "rest",
+     "call",
+     "combined",
+     "count",
+     "feeding"
+    ],
+    "severity": 3,
+    "src": "x"
+   },
+   "hex": "0100ffffffff0f500861051433400affffffffffbe000000"
+  }
+ ]
+}
