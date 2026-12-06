@@ -53,12 +53,13 @@ Pen `Test A`, file `pig_pen_8_pigs.jpg`.
 Expect: 8 green boxes drawn on the photo, **pig count 8**, each box at 79% or above.
 
 ### B. Tracking + behaviour (video), the main demo
-Pen `Test B`, file `pig_clip_25s.mp4`. Wait about 20 s. A **Frame rate of this recording** control appears on the Video tab;
-leave it on "Use the file's own frame rate" here, because this clip is stored with its true 6.04 fps.
-Expect, in the result panel:
+Pen `Test B`, file `pig_clip_25s.mp4`. Wait about 20 s. The app reads the file's own frame rate, which is right for this
+clip (stored at its true 6.04 fps). There is no frame-rate control.
+Expect, in the result panel (three tabs: **Summary**, **Pigs**, **Details**; Summary opens first):
+- Three tiles on top: **Pigs seen**, **Main activity** (the biggest share of the activity budget) and **Alert level**.
 - The video plays with **coloured boxes over every pig**, each labelled `#<track id> <behaviour>`.
-  Press play and the boxes follow the pigs; the colour of a track stays the same.
-- **Tracked pigs table**: one row per track, with frames followed and time span. You will see about **9 tracks for 8 pigs**:
+  Press play and the boxes follow the pigs; the colour of a track stays the same. **Full screen** keeps the boxes.
+- **Pigs tab, tracked pigs table**: one row per track, with frames followed and time span. You will see about **9 tracks for 8 pigs**:
   one pig can be lost for a moment and re-found under a new id (the table shows when each track starts and ends). That is the
   simplified tracker's known limit, shown on purpose, not hidden.
 - **Pen activity budget**: seven bars (sleep, investigating, eat, standing, lying, walk, drink) adding up to 100%.
@@ -89,8 +90,8 @@ A second video (or second image) in the same 5 minutes starts the **next** windo
 ### E. The rules fire, from real uploads (the alert demo)
 Pen `Test E` for every step.
 
-1. Click **Seed demo baseline for this pen**. This writes 240 synthetic *normal* windows (the week of history the rules need
-   by design). It never fakes a rule firing. A toast confirms it.
+1. Nothing to click. With `PIGSENSE_AUTO_SEED_BASELINE=1` in `backend/.env`, the first upload for a new pen writes 240
+   synthetic *normal* windows (the week of history the rules need by design). It never fakes a rule firing.
 2. Upload `pig_pen_8_pigs.jpg`. Expect: **Fusion rules: normal**, nothing fired (8 pigs matches the baseline).
 3. Upload `pig_pen_2_pigs.png` (first time). Expect: pig count 2, **nothing fired yet**. The rule needs the condition in
    2 of the last 3 windows, so one odd reading is not an alarm.
@@ -113,7 +114,7 @@ Every upload shows an **Event summary** card: the plain-text message a farmer wo
 2. For an urgent one, run step E: after the second 2-pig upload the card says **URGENT**, "Fewer pigs seen than expected",
    "send at once".
 3. Click **Send latest summary for this pen**. With the default settings the answer is **Not sent (dry run)** and nothing
-   leaves the machine. The status line under the button always says which delivery mode is active before you click.
+   leaves the machine.
 4. The same data is available at `/api/event-summary?pen_id=<pen>` (JSON record, `binary_hex`, `binary_base64`, `message`).
 
 **To send a real SMS through httpSMS** (your Android phone + SIM is the gateway): create an httpSMS account, install its app
@@ -126,7 +127,7 @@ PIGSENSE_HTTPSMS_FROM=+250780000000     # the gateway phone's own number
 PIGSENSE_HTTPSMS_TO=+250788123456       # a different phone that receives the summary
 ```
 
-The status line then says "Clicking sends a real SMS" and asks you to confirm. "Submitted" means httpSMS accepted it, not that
+The line under the Send button then says "Clicking sends a real SMS" and the browser asks you to confirm. "Submitted" means httpSMS accepted it, not that
 the phone delivered it; the gateway phone must be on, with signal and credit. Every send attempt is logged at
 `/api/notifications/log` as `summary-httpsms`. `PIGSENSE_SUMMARY_PROVIDER=twilio` uses the existing Twilio settings instead;
 the existing Twilio/email alert code is not touched by any of this.
@@ -137,8 +138,9 @@ a few minutes on CPU.
 
 ### H. Two whole clips with opposite behaviour (contrast)
 Question: when the pigs really behave differently, does the pen budget move the right way? A 25-second excerpt is too
-short to show it; two whole 5-minute clips are not. Upload each with **Frame rate of this recording = Research dataset
-footage (6.04 fps)** (the dataset files claim 30 fps), or run it hands-off against a running server:
+short to show it; two whole 5-minute clips are not. The dataset files claim 30 fps but were captured at 6.04 fps, so set
+`PIGSENSE_SOURCE_FPS=6.04` in `backend/.env` first (the app has no frame-rate control), or run it hands-off against a
+running server, which passes the rate itself:
 
 ```
 python backend\scripts\contrast_demo.py --base http://127.0.0.1:8001 ^
@@ -169,8 +171,8 @@ tracking overlay, tracked-pigs table, activity budget, fusion rules and Event su
    **Start camera**, then **Stop recording** (or wait). Allow camera and microphone access when the browser asks.
 3. Click **Run AI analysis**. The video is analysed first; the same recording's sound is then analysed on the same pen
    ("Sound from the same recording") and the Event summary updates to hold both.
-4. Pen label and **Seed demo baseline** work as for any upload. Clips are sampled by each frame's own timestamp (a browser
-   recording has no fixed frame rate), so the Frame-rate control does not apply to them.
+4. The pen label works as for any upload. Clips are sampled by each frame's own timestamp (a browser
+   recording has no fixed frame rate), so `PIGSENSE_SOURCE_FPS` does not apply to them.
 
 What to know before relying on it:
 - The browser needs `localhost` or HTTPS, and **FFmpeg must be on the PATH** so the sound can be decoded (`ffmpeg -version`).
@@ -206,10 +208,9 @@ Camera and microphone stop when the browser tab is hidden, by design, so keep th
 
 ## 3. Resetting
 
-- One pen: delete `backend\data\pen_windows\<pen name with spaces as _>.json`, or click **Seed demo baseline** again
-  (it overwrites that pen's history).
-- Everything: delete `backend\data\pen_windows\*.json`. Uploaded files and results are in `backend\data\` and the
-  **History** page.
+- One pen: delete `backend\data\pen_windows\<pen name with spaces as _>.json` (it is re-seeded on its next analysis).
+- Everything (clean demo): stop the server, then delete the contents of `backend\data\` except `uploads\.gitkeep`
+  (database, uploaded files, `pen_windows\`, results). `History` is then empty.
 
 ## 4. Known limits (by design, say them in the demo)
 
@@ -219,11 +220,11 @@ Camera and microphone stop when the browser tab is hidden, by design, so keep th
 | Resting pigs are often classified as `eat` / `investigating` | The 9-feature box model cannot separate lying, sleeping and standing well (macro-F1 about 0.32, documented in the main README). |
 | Changes in behaviour show smaller than they are | Section H: the budget moves the right way between a restful and a busy clip, but by roughly a quarter to a third of the true change for rest/active. Read it as a direction, not a measurement. |
 | About 9 tracks for 8 pigs (more on busy clips: 69 tracks on a crowded 5-minute clip) | The tracker is a simple greedy IoU matcher, not ByteTrack (`custom_models/_tracker.py`). |
-| New pens have no baseline | Rules compare against the pen's own history (7 days on a real farm). The seed button supplies synthetic normal history for demos only. |
+| New pens have no baseline | Rules compare against the pen's own history (7 days on a real farm). `PIGSENSE_AUTO_SEED_BASELINE=1` supplies synthetic normal history for demos only. |
 | Windows are per observation | A window is one video/image plus at most one audio clip. On a device sending one record per 5 minutes this is identical to 5-minute windows. |
-| Video timing | Behaviour features need real time (a box every 0.5 s). The app trusts the file's frame rate unless one is chosen for the upload (Frame rate control) or `PIGSENSE_SOURCE_FPS` is set, so mislabelled footage must be configured. |
+| Video timing | Behaviour features need real time (a box every 0.5 s). The app trusts the file's own frame rate unless `PIGSENSE_SOURCE_FPS` is set, so mislabelled footage must be configured. |
 | Sending is manual and latest-window only | The Send button sends the newest window's message. Auto-send and batching severity-1 windows into a daily summary are not built. The SMS carries the readable message; the 24-byte record is shown (hex/base64) but not yet sent over SMS. |
-| Detector threshold | The webapp uses 0.25 (the validated value). The Edge Impulse C++ export used 0.8; accuracy numbers elsewhere are at 0.25. |
+| Detector threshold | The code default is 0.25 (the value the model was evaluated at); `.env.example` sets 0.6 for the demo (best balance on the held-out clip). The Edge Impulse C++ export used 0.8. Accuracy numbers elsewhere are at 0.25. |
 
 ## 5. Troubleshooting
 
@@ -233,8 +234,8 @@ Camera and microphone stop when the browser tab is hidden, by design, so keep th
 | Result lacks tracks / new UI missing | The server or browser is running old code. Restart the server and hard-refresh (Ctrl+F5). |
 | `FileNotFoundError` for an `.onnx` file | Copy the model files per `backend/models/README.md`. |
 | Port 8000 already in use | Use another port and pass `--base http://127.0.0.1:<port>` to the smoke test. |
-| Speed / walk share look too high on dataset footage | The file's frame rate is wrong (the raw research clips claim 30 fps, truth is 6.04). On the Video tab set **Frame rate of this recording** to "Research dataset footage (6.04 fps)", or set `PIGSENSE_SOURCE_FPS=6.04` in `backend/.env` to apply it to every upload. The result shows `source fps` and `fps source` ("set for this upload", "override" or "file"). A camera that writes its true frame rate needs nothing. |
-| Send says "not configured" | `PIGSENSE_SUMMARY_PROVIDER` is `httpsms` but a setting is missing or a number is not like `+250788123456`. The status line lists what is missing. |
+| Speed / walk share look too high on dataset footage | The file's frame rate is wrong (the raw research clips claim 30 fps, truth is 6.04). Set `PIGSENSE_SOURCE_FPS=6.04` in `backend/.env` and restart. The result's Details tab shows `source fps` and `fps source` ("override" or "file"). A camera that writes its true frame rate needs nothing. |
+| Send says "not configured" | `PIGSENSE_SUMMARY_PROVIDER` is `httpsms` but a setting is missing or a number is not like `+250788123456`. The message after clicking Send lists what is missing. |
 | Camera or microphone button does nothing / "permission denied" | Allow camera and microphone for `localhost` in the browser's site settings; use `http://localhost` or HTTPS, not a LAN address. |
 | Sound from a recording fails to analyse | FFmpeg is missing from the PATH. Install it and restart the server. |
 | A rule "should" have fired but did not | Check `baseline_status` in the result: a field with no baseline at this hour of day cannot be scored. |
@@ -245,7 +246,7 @@ Camera and microphone stop when the browser tab is hidden, by design, so keep th
 2. **Video**: press play, point at the boxes and track ids, the budget bars, and the track table with the identity switch (B).
 3. **Audio**: one call scored, say why the call rule is inert (C).
 4. **Fusion**: show the single stored window with both modalities (D).
-5. **Rules**: seed, upload normal, upload the 2-pig image twice, show the urgent alert (E).
+5. **Rules**: upload normal, upload the 2-pig image twice, show the urgent alert (E).
 6. **Summary and send**: show the Event summary card (message + 24-byte record), click Send (dry run, or a real SMS if httpSMS is set up) (F).
 7. Optional: open Live cameras & audio, point the camera at a screen playing pig footage, and show the same panels arriving clip by clip (J).
 8. Finish on the limits table: what is wired and tested versus what needs one more component.
@@ -255,7 +256,7 @@ Camera and microphone stop when the browser tab is hidden, by design, so keep th
 | Page | What it is for |
 | --- | --- |
 | **Overview** | Upload counts, recent activity, whether the vision and audio adapters are ready; shortcuts to AI Analysis and Farmer alerts |
-| **AI Analysis** | The main page. Image / video / audio upload or one-off **camera / microphone recording**, **Frame rate** control (video files), pen label, **Seed demo baseline**, and the results: tracking overlay, tracked pigs, pen budget, fusion-rule status, **Event summary and Send** |
+| **AI Analysis** | The main page. Image / video / audio upload or one-off **camera / microphone recording**, pen label, and the results in three tabs: Summary (tracking video, spectrogram, activity budget, alert rules, **Event summary and Send**), Pigs, Details |
 | **History** | Reopen any past result, including its overlay and summary |
 | **Farmer alerts** | The alert inbox (where the urgent "fewer pigs" alert lands), message preview, email / Twilio connection status |
 | **Live cameras & audio** | Real-time monitoring: live camera (computer, USB or saved IP camera) recorded in continuous clips, each analysed like an upload, plus the microphone on the same pen (section J) |
@@ -264,5 +265,5 @@ Camera and microphone stop when the browser tab is hidden, by design, so keep th
 Removed from the app (still in the git history if ever wanted): the **Live farm demo** page (scripted scenarios over
 documentary footage, with simulated analytics), the AI-generated fallback image, and the demo-footage downloader. The **Live
 cameras & audio** page stays; it used to send one still frame every 8 s (so no tracking, budget or fusion) and now records clips
-that go through the upload analysis (section J). The one synthetic thing left is **Seed demo baseline**: it writes a week of normal history for a pen so the rules have
+that go through the upload analysis (section J). The one synthetic thing left is the demo baseline (`PIGSENSE_AUTO_SEED_BASELINE`): it writes a week of normal history for a new pen so the rules have
 something to compare with. It never makes a rule fire; real rules fire only on what a recording looks like against it.

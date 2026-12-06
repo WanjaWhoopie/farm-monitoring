@@ -1,14 +1,26 @@
 # PigSense v2.0 — Modular AI pig-farm monitor
 
-A portable, local-first web app with **separate frontend and backend**. Features carried forward from v1.2: media analysis, model adapters, history, camera/microphone preview, local RTSP/HTTP cameras via FFmpeg, alert inbox, SMTP/Twilio message submission, and a scripted farmer-guidance demo.
+A local-first web app with **separate frontend and backend** that runs the project's models on a video, image or sound and shows what they found: tracked pigs, a pen activity budget, the sound's spectrogram, the alert rules and a short event summary that can be sent as an SMS. Everything runs on the machine, offline; only the optional SMS step uses the network.
 
-## Run locally (no Node required)
+## Quick start
 
-**Windows:** Extract the ZIP. Double-click `start_windows.bat`, then open http://127.0.0.1:8000.
+1. **Python 3.10+** is required. Optional: **FFmpeg** on the PATH (needed to analyse the sound of a recording and for IP cameras).
+2. **Model files.** They are not in git. Copy them into `backend/models/` as listed in [`backend/models/README.md`](backend/models/README.md).
+3. **Settings.** Copy `backend/.env.example` to `backend/.env`. The defaults work for a demo (real models on, SMS dry run, demo baseline on).
+4. **Start.**
+   - Windows: double-click `start_windows.bat` (or run `start_windows.bat 8001` to use another port).
+   - macOS/Linux: `bash start_mac_linux.sh` (or `bash start_mac_linux.sh 8001`).
 
-**macOS/Linux:** `bash start_mac_linux.sh`, then open http://127.0.0.1:8000.
+   The first run creates `backend/.venv` and installs the packages, which takes a few minutes. Then open http://127.0.0.1:8000.
+5. **Check it.** http://127.0.0.1:8000/api/status must show `"status":"ready"` for the vision and audio adapters.
 
-Python 3.10+ is needed for the API and web server. Pip downloads packages on first run. The server binds to localhost only. FFmpeg is optional for IoT/IP cameras.
+If you see `[Errno 10048]`, port 8000 is already in use: stop the other server or start on another port as above.
+
+The server binds to localhost only. Browser camera and microphone recording needs `localhost` or HTTPS.
+
+## Try it in two minutes
+
+Open **AI Analysis**, choose the **Video** tab, pick `backend/tests/assets/pig_clip_25s.mp4`, leave the pen name, and click **Run AI analysis**. After about 20 seconds the Summary tab shows the tracked video, the activity budget and the alert level. For the full walkthrough and what to expect at each step see [`docs/TESTING_GUIDE.md`](docs/TESTING_GUIDE.md). For presenting it, see [`docs/DEMO_GUIDE.md`](docs/DEMO_GUIDE.md) and [`docs/DEMO_SCRIPT.md`](docs/DEMO_SCRIPT.md). The demo video itself (`demo/pig-video-pen-1min.mp4`, 234 MB) is not in git; ask the team for it.
 
 ## Projects and code layout
 
@@ -52,25 +64,32 @@ In **AI Analysis**, the Video tab has *Record from your camera* (optionally with
 
 ## Model connection
 
-Copy `backend/.env.example` to `backend/.env`, then edit:
+`backend/.env.example` turns on the two real adapters (copy it to `backend/.env`):
 
 ```
-PIGSENSE_VISION_ADAPTER=custom_models.vision_model
-PIGSENSE_AUDIO_ADAPTER=custom_models.audio_model
+PIGSENSE_VISION_ADAPTER=custom_models.vision_model   # detector + tracker + behaviour model + alert rules
+PIGSENSE_AUDIO_ADAPTER=custom_models.audio_model     # EfficientNet-B0 valence model + spectrogram
 ```
 
-Implement `predict(path,media_type)` in the relevant `backend/custom_models` adapter. The expected return is a JSON-serializable dict containing `status`, `summary`, `detections`, `events`, `metrics`. Install model-specific Python dependencies separately. The provided templates intentionally return `not_configured`; they **do not infer pig state**. An optional `PIGSENSE_VISION_MODEL=models/pig-detector.pt` enables built-in Ultralytics detection on images with the optional `ultralytics` package.
+An adapter implements `predict(path, media_type, pen_id, options)` and returns a JSON-serializable dict with `status`, `summary`, `detections`, `events`, `metrics`. The other settings in `.env.example` are explained next to each line: `PIGSENSE_DETECTOR_CONF` (detector threshold), `PIGSENSE_AUTO_SEED_BASELINE` (demo history for a new pen), `PIGSENSE_SOURCE_FPS` (only for footage whose file frame rate is wrong) and `PIGSENSE_SUMMARY_PROVIDER` (`dry_run`, `httpsms` or `twilio`).
 
 ## IoT cameras, alerts and safety
 
-Saved local RTSP/HTTP IoT cameras require FFmpeg. Browser cameras require localhost or HTTPS. Notification settings are in `backend/.env.example`; email uses SMTP and SMS uses Twilio. Credentials stay in the local `.env`; outbound messages use the configured services. Auto-send is OFF by default; demo events never auto-send.
+Saved local RTSP/HTTP IoT cameras require FFmpeg. Browser cameras require localhost or HTTPS. Notification settings are in `backend/.env.example`; email uses SMTP and SMS uses httpSMS (your own Android phone as the gateway) or Twilio. Credentials stay in the local `.env`; outbound messages use the configured services. Nothing is sent unless `PIGSENSE_SUMMARY_PROVIDER` is `httpsms` or `twilio` and someone clicks Send. Auto-send is OFF by default.
 
 Local cameras are limited to private LAN addresses. Camera URLs (including embedded passwords) are saved **unencrypted** in `backend/data/cameras.json`; protect that file and do not expose the server to the internet. This prototype does not include authentication, at-rest encryption, verified alert delivery or medical diagnostics. Validate models and welfare rules against labeled farm observations and consult veterinarians for concerning signs.
 
 ## Verification
 
-Run `python -m pytest` from the project root (install `pytest`, `httpx`, `python-multipart` if absent). Tests cover API upload/history, example alert provenance, model contracts and local camera safeguards.
+Automated tests (from the project root, using the virtual environment the start script created):
 
-To confirm the real models and fusion rules end to end (detection, tracking, behaviour, audio, fusion, alerts), follow [`docs/TESTING_GUIDE.md`](docs/TESTING_GUIDE.md) or run `python backend/scripts/smoke_test.py` against a running server.
+```
+backend\.venv\Scripts\python.exe -m pip install pytest httpx
+backend\.venv\Scripts\python.exe -m pytest -q
+```
+
+On macOS/Linux use `backend/.venv/bin/python`. The tests need the model files in `backend/models/`. They cover the API, the models' output contracts, video timing, the alert rules, the event summary and SMS delivery (dry run only), and the camera safeguards.
+
+To confirm the real models and rules end to end (detection, tracking, behaviour, audio, fusion, alerts) with the server running, run `backend\.venv\Scripts\python.exe backend/scripts/smoke_test.py` (add `--base http://127.0.0.1:8001` for another port), or follow [`docs/TESTING_GUIDE.md`](docs/TESTING_GUIDE.md).
 
 For implementation details, see [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) and [`docs/API_CONTRACT.md`](docs/API_CONTRACT.md).
